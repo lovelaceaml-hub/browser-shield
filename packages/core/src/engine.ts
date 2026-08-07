@@ -12,6 +12,7 @@ import { enableRedirectEngine } from "./redirect.js";
 import { enableYouTubeAdapter } from "./site-adapters/youtube.js";
 import { enableInstagramAdapter } from "./site-adapters/instagram.js";
 import { enableRedditAdapter } from "./site-adapters/reddit.js";
+import { enablePrivacySuite } from "./privacy.js";
 
 export async function bootstrapEngine(): Promise<void> {
   const currentHost = window.location.hostname;
@@ -24,6 +25,9 @@ export async function bootstrapEngine(): Promise<void> {
   if (storage.redirectRules && storage.redirectRules.length > 0) {
     enableRedirectEngine(storage.redirectRules);
   }
+
+  // Boot privacy defenses globally
+  enablePrivacySuite();
 
   // Boot site-specific adapters
   if (currentHost.includes("youtube.com")) enableYouTubeAdapter();

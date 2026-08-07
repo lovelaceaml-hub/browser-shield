@@ -5,6 +5,10 @@ import { enableContextMenuProtection } from "./contextmenu.js";
 import { enableAutoplayProtection } from "./autoplay.js";
 import { enableTrackingProtection } from "./tracking.js";
 import { enableModifierLinkProtection } from "./modifier-links.js";
+import { enableMediaSuite } from "./media.js";
+import { applyHiddenSelectors } from "./inspector.js";
+import { injectCustomCss, executeCustomJs } from "./snippets.js";
+import { enableRedirectEngine } from "./redirect.js";
 
 export async function bootstrapEngine(): Promise<void> {
   const currentHost = window.location.hostname;
@@ -12,6 +16,11 @@ export async function bootstrapEngine(): Promise<void> {
 
   const storage = await loadSettings();
   const policy = resolveEffectivePolicy(currentHost, storage);
+
+  // Evaluate global redirects first
+  if (storage.redirectRules && storage.redirectRules.length > 0) {
+    enableRedirectEngine(storage.redirectRules);
+  }
 
   // If extension is disabled for this domain, exit early
   if (!policy.extensionEnabled) {
@@ -21,23 +30,25 @@ export async function bootstrapEngine(): Promise<void> {
 
   console.log(`[Browser Shield] Active policy on ${policy.domain}:`, policy.settings);
 
-  if (policy.settings.restoreSelection) {
-    enableSelectionProtection();
-  }
+  // Core V1 Protections
+  if (policy.settings.restoreSelection) enableSelectionProtection();
+  if (policy.settings.protectContextMenu) enableContextMenuProtection();
+  if (policy.settings.stopAutoplay) enableAutoplayProtection();
+  if (policy.settings.stripTrackingLinks) enableTrackingProtection();
+  if (policy.settings.protectModifierLinks) enableModifierLinkProtection();
 
-  if (policy.settings.protectContextMenu) {
-    enableContextMenuProtection();
-  }
+  // Phase 2 Expansion Modules
+  if (policy.settings.enableMediaSuite) enableMediaSuite();
 
-  if (policy.settings.stopAutoplay) {
-    enableAutoplayProtection();
-  }
-
-  if (policy.settings.stripTrackingLinks) {
-    enableTrackingProtection();
-  }
-
-  if (policy.settings.protectModifierLinks) {
-    enableModifierLinkProtection();
+  // Load domain rule specific extras
+  const matchedRule = storage.domainRules[currentHost];
+  if (matchedRule) {
+    if (policy.settings.enableElementHiding && matchedRule.hiddenSelectors) {
+      applyHiddenSelectors(matchedRule.hiddenSelectors);
+    }
+    if (policy.settings.enableCustomCode) {
+      if (matchedRule.customCss) injectCustomCss(matchedRule.customCss);
+      if (matchedRule.customJs) executeCustomJs(matchedRule.customJs);
+    }
   }
 }

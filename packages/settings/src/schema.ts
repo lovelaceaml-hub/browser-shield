@@ -1,9 +1,27 @@
+export interface MediaSettings {
+  enableHotkeys: boolean;
+  nativeControlsHover: boolean;
+  rememberVolume: boolean;
+  savedVolume?: number;
+}
+
+export interface RedirectRule {
+  id: string;
+  pattern: string; // e.g. "reddit.com" or "news.ycombinator.com"
+  target: string;  // e.g. "old.reddit.com"
+  enabled: boolean;
+}
+
 export interface FeatureSettings {
   restoreSelection: boolean;
   protectContextMenu: boolean;
   stopAutoplay: boolean;
   stripTrackingLinks: boolean;
   protectModifierLinks: boolean;
+  enableMediaSuite: boolean;
+  enableElementHiding: boolean;
+  enableCustomCode: boolean;
+  enableRedirects: boolean;
 }
 
 export interface Preset {
@@ -17,6 +35,10 @@ export interface DomainRule {
   enabled: boolean; // Master toggle for domain
   presetId?: string;
   overrides?: Partial<FeatureSettings>;
+  hiddenSelectors?: string[];
+  customCss?: string;
+  customJs?: string;
+  mediaSettings?: Partial<MediaSettings>;
 }
 
 export interface StorageSchema {
@@ -24,6 +46,7 @@ export interface StorageSchema {
   globalSettings: FeatureSettings;
   presets: Record<string, Preset>;
   domainRules: Record<string, DomainRule>;
+  redirectRules: RedirectRule[];
 }
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
@@ -31,7 +54,11 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   protectContextMenu: true,
   stopAutoplay: true,
   stripTrackingLinks: true,
-  protectModifierLinks: true
+  protectModifierLinks: true,
+  enableMediaSuite: true,
+  enableElementHiding: true,
+  enableCustomCode: true,
+  enableRedirects: true
 };
 
 export const BUILTIN_PRESETS: Record<string, Preset> = {
@@ -43,13 +70,7 @@ export const BUILTIN_PRESETS: Record<string, Preset> = {
   strict: {
     id: "strict",
     name: "Strict (All Features On)",
-    settings: {
-      restoreSelection: true,
-      protectContextMenu: true,
-      stopAutoplay: true,
-      stripTrackingLinks: true,
-      protectModifierLinks: true
-    }
+    settings: DEFAULT_FEATURE_SETTINGS
   },
   relaxed: {
     id: "relaxed",
@@ -59,7 +80,11 @@ export const BUILTIN_PRESETS: Record<string, Preset> = {
       protectContextMenu: false,
       stopAutoplay: false,
       stripTrackingLinks: true,
-      protectModifierLinks: false
+      protectModifierLinks: false,
+      enableMediaSuite: false,
+      enableElementHiding: false,
+      enableCustomCode: false,
+      enableRedirects: false
     }
   }
 };
@@ -68,5 +93,6 @@ export const DEFAULT_STORAGE_DATA: StorageSchema = {
   schemaVersion: 1,
   globalSettings: DEFAULT_FEATURE_SETTINGS,
   presets: BUILTIN_PRESETS,
-  domainRules: {}
+  domainRules: {},
+  redirectRules: []
 };

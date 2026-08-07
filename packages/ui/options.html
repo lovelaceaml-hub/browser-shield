@@ -20,6 +20,8 @@
       <nav class="nav-menu">
         <a href="#global" class="nav-item active">Global Settings</a>
         <a href="#rules" class="nav-item">Domain Rules</a>
+        <a href="#code" class="nav-item">Custom Code (CSS/JS)</a>
+        <a href="#redirects" class="nav-item">Pattern Redirects</a>
         <a href="#backup" class="nav-item">Import / Export</a>
       </nav>
     </aside>
@@ -71,6 +73,14 @@
             </div>
             <input type="checkbox" id="globalModifierLinks" checked>
           </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Media Suite & Hotkeys</span>
+              <span class="setting-desc">Hover native controls toggle button + [ / ] playback speed hotkeys.</span>
+            </div>
+            <input type="checkbox" id="globalMediaSuite" checked>
+          </label>
         </div>
       </section>
 
@@ -94,6 +104,60 @@
               </tr>
             </thead>
             <tbody id="rulesTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Custom Code Section -->
+      <section id="code" class="section">
+        <h1 class="section-title">Custom CSS & JavaScript Snippets</h1>
+        <p class="section-subtitle">Inject domain-scoped styles and scripts.</p>
+        
+        <div class="card code-card">
+          <div class="form-group">
+            <label class="input-label">Select Target Domain</label>
+            <select id="codeDomainSelect" class="select-input">
+              <option value="">-- Choose Domain --</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="input-label">Custom CSS (Injected at document_start)</label>
+            <textarea id="customCssInput" placeholder="e.g. body { background-color: #121212 !important; }" class="code-textarea"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="input-label">Custom JavaScript Snippet</label>
+            <textarea id="customJsInput" placeholder="e.g. console.log('Custom snippet running on ' + window.location.hostname);" class="code-textarea"></textarea>
+          </div>
+
+          <button id="saveCodeBtn" class="btn btn-primary">Save Custom Code</button>
+        </div>
+      </section>
+
+      <!-- Pattern Redirects Section -->
+      <section id="redirects" class="section">
+        <h1 class="section-title">Pattern Redirect Rules</h1>
+        <p class="section-subtitle">Automatically redirect URLs matching domain patterns.</p>
+        
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="redirectPatternInput" placeholder="Match Pattern (e.g. reddit.com)">
+            <input type="text" id="redirectTargetInput" placeholder="Target Pattern (e.g. old.reddit.com)">
+            <button id="addRedirectBtn" class="btn btn-primary">Add Redirect</button>
+          </div>
+
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Pattern</th>
+                <th>Target</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="redirectsTableBody">
               <!-- Dynamically populated -->
             </tbody>
           </table>

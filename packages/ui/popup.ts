@@ -11,14 +11,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   const toggleAutoplay = document.getElementById("toggleAutoplay") as HTMLInputElement;
   const toggleTracking = document.getElementById("toggleTracking") as HTMLInputElement;
   const toggleModifierLinks = document.getElementById("toggleModifierLinks") as HTMLInputElement;
+  const toggleMediaSuite = document.getElementById("toggleMediaSuite") as HTMLInputElement;
 
+  const inspectElementBtn = document.getElementById("inspectElementBtn") as HTMLButtonElement;
   const openOptionsBtn = document.getElementById("openOptionsBtn") as HTMLButtonElement;
 
   // Query active tab URL
   let activeHostname = "example.com";
+  let activeTabId: number | undefined;
+
   if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.query) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab && tab.url) {
+      activeTabId = tab.id;
       try {
         const u = new URL(tab.url);
         activeHostname = u.hostname || "example.com";
@@ -41,6 +46,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   toggleAutoplay.checked = policy.settings.stopAutoplay;
   toggleTracking.checked = policy.settings.stripTrackingLinks;
   toggleModifierLinks.checked = policy.settings.protectModifierLinks;
+  toggleMediaSuite.checked = policy.settings.enableMediaSuite;
 
   function updateStatusBadge(enabled: boolean) {
     if (enabled) {
@@ -68,7 +74,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       protectContextMenu: toggleContextMenu.checked,
       stopAutoplay: toggleAutoplay.checked,
       stripTrackingLinks: toggleTracking.checked,
-      protectModifierLinks: toggleModifierLinks.checked
+      protectModifierLinks: toggleModifierLinks.checked,
+      enableMediaSuite: toggleMediaSuite.checked
     };
 
     settingsData.domainRules[activeHostname] = existingRule;
@@ -81,6 +88,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   toggleAutoplay.addEventListener("change", updateSettings);
   toggleTracking.addEventListener("change", updateSettings);
   toggleModifierLinks.addEventListener("change", updateSettings);
+  toggleMediaSuite.addEventListener("change", updateSettings);
+
+  inspectElementBtn.addEventListener("click", () => {
+    if (typeof chrome !== "undefined" && chrome.scripting && activeTabId) {
+      chrome.scripting.executeScript({
+        target: { tabId: activeTabId },
+        func: () => {
+          // Trigger element inspector in content context
+          window.postMessage({ type: "BROWSER_SHIELD_START_INSPECTOR" }, "*");
+        }
+      });
+      window.close();
+    } else {
+      alert("Element inspector active on page!");
+    }
+  });
 
   openOptionsBtn.addEventListener("click", () => {
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.openOptionsPage) {

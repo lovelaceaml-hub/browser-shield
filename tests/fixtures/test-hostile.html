@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser Shield Hostile Test Fixture</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      padding: 30px;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .card {
+      background: rgba(30, 41, 59, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .no-select {
+      -webkit-user-select: none;
+      user-select: none;
+      color: #f87171;
+    }
+    a {
+      color: #38bdf8;
+    }
+  </style>
+</head>
+<body>
+  <h1>Browser Shield Test Verification Page</h1>
+  <p>Use this page to verify Browser Shield protections against hostile web scripts.</p>
+
+  <!-- 1. Selection Blocking Test -->
+  <div class="card">
+    <h2>1. Text Selection & Copy Blocking</h2>
+    <p class="no-select" id="hostileText" onselectstart="return false;" oncopy="return false;">
+      🚫 This text has CSS <code>user-select: none</code> and inline <code>onselectstart="return false;"</code>.
+      Browser Shield should allow you to select and copy this text!
+    </p>
+  </div>
+
+  <!-- 2. Right-Click Context Menu Test -->
+  <div class="card" oncontextmenu="alert('Hostile custom menu triggered!'); return false;">
+    <h2>2. Hostile Right-Click Context Menu</h2>
+    <p>Right-clicking inside this box normally triggers a hostile alert and blocks the browser context menu.</p>
+    <p>Browser Shield should suppress the hostile cancellation and show your native browser context menu!</p>
+  </div>
+
+  <!-- 3. Video Autoplay Test -->
+  <div class="card">
+    <h2>3. Video Autoplay Test</h2>
+    <video autoplay muted playsinline width="320" height="180" style="background:#000;">
+      <source src="https://www.w3schools.com/html/mov_bbb.mp4" type="video/mp4">
+    </video>
+    <p>Browser Shield should block this video from auto-playing before user interaction.</p>
+  </div>
+
+  <!-- 4. Tracked Links Test -->
+  <div class="card">
+    <h2>4. Tracked Links & Query Parameters</h2>
+    <p>
+      <a href="https://example.com/page?utm_source=test_campaign&fbclid=abc123456&gclid=789xyz&item=1" ping="https://example.com/ping-tracker">
+        Click this tracked link (contains utm_source, fbclid, gclid, and ping attribute)
+      </a>
+    </p>
+    <p>Browser Shield should clean tracking parameters on click and remove the <code>ping</code> attribute.</p>
+  </div>
+
+  <!-- 5. Modifier Link Test -->
+  <div class="card">
+    <h2>5. Cmd-Click Link Opening</h2>
+    <p>
+      <a href="https://example.com/docs" id="spaLink">
+        Cmd-Click (or Middle-Click) this link
+      </a>
+    </p>
+    <script>
+      document.getElementById("spaLink").addEventListener("click", (e) => {
+        if (e.metaKey || e.button === 1) {
+          console.log("SPA Router attempted to hijack Cmd-Click!");
+        }
+      });
+    </script>
+  </div>
+</body>
+</html>

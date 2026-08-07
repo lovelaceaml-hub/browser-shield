@@ -1,85 +1,45 @@
-# SPEC-BROWSER-SHIELD: Browser Shield V1 & Phase 2 Expansion
+# SPEC-BROWSER-SHIELD: Master Specification (V1 through Ultimate Extension Suite)
 
 **Project Name:** `browser-shield`  
 **Repository Path:** `/Users/anthony/Projects/browser-shield`  
-**Target Platforms:** macOS Safari & macOS Chrome (Shared TypeScript core engine)  
-**Status:** Phase 2 Expansion Spec Locked  
+**Target Platforms:** macOS Safari & macOS Chrome (Shared TypeScript core engine + SwiftUI Mac Host)  
+**Status:** Master Specification Locked  
 
 ---
 
 ## 1. Executive Summary
 
-`browser-shield` is a personal, privacy-first web-behavior correction extension and Mac companion app. It prevents websites from overriding browser-native behavior—stopping site scripts that disable text selection, block right-click context menus, force video autoplay, track clicks via query parameters, or hijack modifier link opening.
-
-Phase 2 expands `browser-shield` into a comprehensive web control suite with Media Tools, Visual Element Hiding, Custom CSS/JS Snippets, and Pattern Redirect Routing.
+`browser-shield` is a unified, privacy-first web sovereignty toolkit and extension suite for macOS Safari and Chrome. It combines behavior correction (selection, context menu, autoplay, tracking cleanup), site-specific adapters (YouTube, Instagram, Reddit), privacy & anti-fingerprinting defenses, element hiding, custom CSS/JS snippets, pattern redirect routing, and the unified capabilities of **Website to Word** (article capture to `.docx`) and **Video Transcriber** (yt-dlp + mlx-whisper video transcripts).
 
 ---
 
-## 2. Platform & Target Scope
-
-- **Primary Browsers:** macOS Safari (via Safari Web Extension) & macOS Chrome (Manifest V3 extension).
-- **Core Engine:** Single shared TypeScript core (`packages/core`) compiled to standalone extension bundles.
-- **Mac Container App:** Lightweight SwiftUI macOS application to package the Safari Web Extension (`.appex`), show extension setup status, and handle settings export/import.
-
----
-
-## 3. Core Protections (V1 + Phase 2 Expansion)
-
-### V1 Core Engine
-1. **Restore Selection & Copy/Cut/Paste:** Override CSS `user-select: none` and neutralize event cancellation.
-2. **Protect Context Menus:** Suppress hostile `contextmenu` cancellation to restore right-click menus.
-3. **Stop Unwanted Autoplay:** Intercept `HTMLMediaElement.prototype.play()` prior to user interaction.
-4. **Strip Tracked Links & Query Parameters:** Clean tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.) and `ping` attributes.
-5. **Protect Modifier Links (Cmd-Click / Middle-Click):** Prevent single-page apps from overriding background tab link opening.
-
-### Phase 2 Expansion Suite
-6. **Media Suite:**
-   - Non-destructive hover toggle button to bring up native HTML5 video controls on custom players.
-   - Global playback speed hotkeys (`[` to slow down, `]` to speed up, `\` to reset to 1.0x).
-   - Domain-level volume memory and auto-muted start option.
-
-7. **Visual Click-to-Hide Inspector & Element Blocker:**
-   - "Hide Element" mode in extension popup: highlights elements under cursor with a target overlay.
-   - Click to hide target element instantly and auto-generate stable CSS selectors.
-   - Saved hidden element rules viewable and undoable in Options page.
-
-8. **Custom CSS & JavaScript Snippet Engine:**
-   - Early `<head>` injection for per-domain custom CSS (`document_start`) to prevent unstyled flash.
-   - Domain-scoped JavaScript snippet execution.
-   - Reusable snippet library for common tweaks (Dark Mode overrides, Font scaling).
-
-9. **Pattern Redirects & Outbound Link Unwrapper:**
-   - Regex/pattern-based URL redirection rules (e.g. `reddit.com` -> `old.reddit.com`).
-   - Outbound exit link unwrapping (extract real destination URL from `out.site.com?url=...`).
-
----
-
-## 4. Architecture & Monorepo Layout
+## 2. Platform Architecture & Monorepo Layout
 
 ```text
 browser-shield/
 ├── apps/
-│   └── macos-container/       # SwiftUI host app for Safari extension & setup
+│   └── macos-container/       # SwiftUI host app & macOS Menu Bar status item
 ├── packages/
-│   ├── core/                  # TypeScript protection engine & DOM interceptors
+│   ├── core/                  # Behavior protection engine modules
 │   │   ├── selection.ts
 │   │   ├── contextmenu.ts
 │   │   ├── autoplay.ts
 │   │   ├── tracking.ts
 │   │   ├── modifier-links.ts
-│   │   ├── media.ts           # Phase 2: Media suite & hotkeys
-│   │   ├── inspector.ts       # Phase 2: Click-to-hide element inspector
-│   │   ├── snippets.ts        # Phase 2: Custom CSS/JS injector
-│   │   ├── redirect.ts        # Phase 2: Pattern redirect & unwrapper
-│   │   └── engine.ts
-│   ├── settings/              # Settings schema & 3-tier matcher
-│   ├── site-rules/            # Site matcher & rule registry
-│   └── ui/                    # Shared popup & options page components
+│   │   ├── media.ts           # Media suite & hotkeys
+│   │   ├── inspector.ts       # Visual element picker
+│   │   ├── snippets.ts        # Custom CSS/JS injector
+│   │   ├── redirect.ts        # Pattern redirect & unwrapper
+│   │   ├── privacy.ts         # Phase 3: sendBeacon, visibilitychange, canvas defenses
+│   │   ├── site-adapters/     # Phase 3: YouTube, Instagram, Reddit, Cloudflare adapters
+│   │   └── tools/             # Phase 3: Article capture & video transcription bridge
+│   ├── settings/              # 3-tier precedence & CloudKit sync store
+│   └── ui/                    # Shared popup & options dashboard
 ├── extensions/
 │   ├── chrome/                # Chrome MV3 extension bundle
 │   └── safari/                # Safari Web Extension bundle
 ├── tests/
-│   └── fixtures/              # Test HTML pages for hostile behavior verification
+│   └── fixtures/              # Hostile test pages & verification scripts
 ├── docs/
 │   └── SPEC-BROWSER-SHIELD.md
 ├── package.json
@@ -88,24 +48,54 @@ browser-shield/
 
 ---
 
-## 5. Settings Hierarchy & Storage Model
+## 3. Master Feature Matrix
 
-```text
-Built-in Safe Defaults
-        ↓
-Personal Editable Presets (e.g., Default, Strict, Media-Friendly)
-        ↓
-Domain / URL Overrides (Rules, Hidden Elements, Custom CSS/JS, Redirects)
-```
+### Tier 1: Core Behavior Shields (V1 - Built)
+1. **Restore Selection & Copy:** CSS `user-select` override + event handler protection.
+2. **Protect Context Menus:** Suppress hostile right-click cancellation.
+3. **Stop Video Autoplay:** Intercept `play()` prior to user interaction.
+4. **Clean Link Tracking:** Strip `utm_*`, `fbclid`, `gclid`, `mc_eid`, etc.; remove `ping`.
+5. **Protect Cmd-Click Links:** Prevent SPA router hijacking on Cmd/Middle-click.
+
+### Tier 2: Behavior & Code Customization (Phase 2 - Built)
+6. **Media Suite:** Hover native controls button + `[`/`]` playback speed hotkeys + volume memory.
+7. **Visual Element Hiding:** Inspector element picker + saved CSS selector rules.
+8. **Custom CSS & JS Snippets:** Early `<head>` CSS injection + domain JS runner + snippet library.
+9. **Pattern Redirects & Link Unwrapper:** Regex domain redirects (`reddit.com` -> `old.reddit.com`) + exit link unwrappers.
+
+### Tier 3: Universal Extension Tools & Site Adapters (Phase 3)
+10. **Website-to-Word Integration:** Single-click "Capture Article to Word" directly from toolbar popup & context menu.
+11. **Video Transcriber Integration:** Single-click "Transcribe Video to Word" linking into local helper server (`127.0.0.1:8765`).
+12. **Isolated Site Adapters Engine:**
+    - **YouTube:** Hide Shorts & Playables, fast-forward ad overlays, caption persistence.
+    - **Instagram:** Suppress forced login prompts and modal popups.
+    - **Reddit:** Bypass popups and force unblocked layouts.
+    - **Cloudflare / Captcha:** Pass-through compatibility optimization.
+13. **User-Editable Site Adapter Database & Rule Sync:** Edit site adapter rules in Options page with versioned rule feed updates.
+
+### Tier 4: Privacy Defenses & Native Mac Integration (Phase 4)
+14. **Full Anti-Fingerprinting Suite:**
+    - Block `navigator.sendBeacon` telemetry & hyperlink auditing.
+    - Suppress `visibilitychange` (stop websites from observing tab switching).
+    - Block unauthorized clipboard overwrites.
+    - Anti-canvas fingerprinting protection with per-site kill switches.
+15. **macOS Menu Bar Status Item:** Quick menu bar item for 1-click pause/resume and quick site status.
+16. **Private Apple CloudKit Sync:** Automatic CloudKit settings synchronization across Mac and Apple devices.
 
 ---
 
-## 6. Verification Plan
+## 4. Multi-Step Execution Roadmap
 
-1. **Unit Test Suite:**
-   - Verify pattern redirect matcher and exit link unwrappers.
-   - Test playback speed calculation and selector generator.
-2. **Interactive Fixture Verification:**
-   - Test visual element inspector against banner overlays.
-   - Test media speed hotkeys (`[`, `]`, `\`).
-   - Verify custom CSS injection at `document_start`.
+| Phase | Description | Status |
+|---|---|---|
+| **Phase 1** | Core 5 Shields, Settings Matcher, Chrome & Safari Manifests | ✅ Completed |
+| **Phase 2** | Media Suite, Visual Inspector, Custom CSS/JS, Pattern Redirects | ✅ Completed |
+| **Phase 3** | Website-to-Word & Video Transcriber Unified Tool Suite + Site Adapters | 🚀 Next |
+| **Phase 4** | Anti-Fingerprinting Defenses + macOS Menu Bar Status Item + CloudKit Sync | 📋 Scheduled |
+
+---
+
+## 5. Verification Plan
+
+1. **Unit Test Suite:** Test site adapters, article capture parsers, sendBeacon interceptor, and CloudKit schema serializers.
+2. **Browser Verification:** Verify unified popup containing capture, transcription, and shield controls in Chrome and Safari.

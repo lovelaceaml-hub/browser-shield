@@ -203,6 +203,12 @@ input:checked + .slider:before {
   border: 1px solid var(--border-color);
 }
 
+.actions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .btn-action {
   background: rgba(56, 189, 248, 0.15);
   color: var(--primary-accent);

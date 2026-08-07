@@ -9,6 +9,9 @@ import { enableMediaSuite } from "./media.js";
 import { applyHiddenSelectors } from "./inspector.js";
 import { injectCustomCss, executeCustomJs } from "./snippets.js";
 import { enableRedirectEngine } from "./redirect.js";
+import { enableYouTubeAdapter } from "./site-adapters/youtube.js";
+import { enableInstagramAdapter } from "./site-adapters/instagram.js";
+import { enableRedditAdapter } from "./site-adapters/reddit.js";
 
 export async function bootstrapEngine(): Promise<void> {
   const currentHost = window.location.hostname;
@@ -21,6 +24,11 @@ export async function bootstrapEngine(): Promise<void> {
   if (storage.redirectRules && storage.redirectRules.length > 0) {
     enableRedirectEngine(storage.redirectRules);
   }
+
+  // Boot site-specific adapters
+  if (currentHost.includes("youtube.com")) enableYouTubeAdapter();
+  if (currentHost.includes("instagram.com")) enableInstagramAdapter();
+  if (currentHost.includes("reddit.com")) enableRedditAdapter();
 
   // If extension is disabled for this domain, exit early
   if (!policy.extensionEnabled) {

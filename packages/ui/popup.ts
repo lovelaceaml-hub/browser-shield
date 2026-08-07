@@ -1,5 +1,7 @@
 import { loadSettings, saveSettings } from "../settings/src/storage.js";
 import { resolveEffectivePolicy } from "../settings/src/matcher.js";
+import { capturePageContent, downloadCapturedArticleAsText } from "../core/src/tools/capture.js";
+import { triggerVideoTranscription } from "../core/src/tools/transcribe.js";
 
 document.addEventListener("DOMContentLoaded", async () => {
   const currentDomainEl = document.getElementById("currentDomain") as HTMLElement;
@@ -13,6 +15,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   const toggleModifierLinks = document.getElementById("toggleModifierLinks") as HTMLInputElement;
   const toggleMediaSuite = document.getElementById("toggleMediaSuite") as HTMLInputElement;
 
+  const captureArticleBtn = document.getElementById("captureArticleBtn") as HTMLButtonElement;
+  const transcribeVideoBtn = document.getElementById("transcribeVideoBtn") as HTMLButtonElement;
   const inspectElementBtn = document.getElementById("inspectElementBtn") as HTMLButtonElement;
   const openOptionsBtn = document.getElementById("openOptionsBtn") as HTMLButtonElement;
 
@@ -90,12 +94,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   toggleModifierLinks.addEventListener("change", updateSettings);
   toggleMediaSuite.addEventListener("change", updateSettings);
 
+  captureArticleBtn.addEventListener("click", () => {
+    const article = capturePageContent();
+    downloadCapturedArticleAsText(article);
+  });
+
+  transcribeVideoBtn.addEventListener("click", async () => {
+    transcribeVideoBtn.textContent = "Requesting Transcript...";
+    const res = await triggerVideoTranscription();
+    alert(res.message);
+    transcribeVideoBtn.textContent = "Transcribe Video to Word";
+  });
+
   inspectElementBtn.addEventListener("click", () => {
     if (typeof chrome !== "undefined" && chrome.scripting && activeTabId) {
       chrome.scripting.executeScript({
         target: { tabId: activeTabId },
         func: () => {
-          // Trigger element inspector in content context
           window.postMessage({ type: "BROWSER_SHIELD_START_INSPECTOR" }, "*");
         }
       });

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.anthony.browser-shield.helper</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/env</string>
+        <string>python3</string>
+        <string>/Users/anthony/Projects/browser-shield/apps/helper-daemon/server.py</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/anthony/Library/Logs/BrowserShield/helper.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/anthony/Library/Logs/BrowserShield/helper_error.log</string>
+    <key>WorkingDirectory</key>
+    <string>/Users/anthony/Projects/browser-shield</string>
+</dict>
+</plist>

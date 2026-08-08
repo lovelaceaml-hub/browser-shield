@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""
+Cleaner module for Whisper transcripts.
+Strips hallucination loops, subtitle artifacts, filler words, and merges into clean reading paragraphs.
+"""
+
+import re
+from typing import List, Dict, Any, Optional
+
+HALLUCINATION_PATTERNS = [
+    r"(?i)thank\s+you\s+for\s+watching.*",
+    r"(?i)thanks\s+for\s+watching.*",
+    r"(?i)subtitles\s+by\s+.*",
+    r"(?i)amara\.org.*",
+    r"(?i)subscribe\s+to\s+my\s+channel.*",
+    r"(?i)like\s+and\s+subscribe.*",
+    r"(?i)please\s+subscribe.*",
+    r"(?i)see\s+you\s+in\s+the\s+next\s+video.*",
+    r"(?i)thanks\s+for\s+listening.*",
+]
+
+FILLER_REGEX = re.compile(r"\b(um|uh|you know|er|ah|hmm)\b[\s,]*", re.IGNORECASE)
+
+def remove_hallucinations(text: str) -> str:
+    """Strip known Whisper hallucination strings and subtitle watermarks."""
+    if not text:
+        return ""
+    for pattern in HALLUCINATION_PATTERNS:
+        text = re.sub(pattern, "", text)
+    return text.strip()
+
+def remove_fillers(text: str) -> str:
+    """Remove filler words like 'um', 'uh', 'you know' from text."""
+    if not text:
+        return ""
+    cleaned = FILLER_REGEX.sub("", text)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.!?])", r"\1", cleaned)
+    return cleaned.strip()
+
+def deduplicate_repeats(text: str) -> str:
+    """Detect and remove consecutive repeated sentences or loop patterns."""
+    if not text:
+        return ""
+    sentences = re.split(r'(?<=[.!?])\s+', text)
+    if not sentences:
+        return text
+    
+    unique_sentences = []
+    prev_sent = None
+    for sent in sentences:
+        s_norm = sent.strip().lower()
+        if not s_norm:
+            continue
+        if s_norm == prev_sent:
+            continue
+        unique_sentences.append(sent.strip())
+        prev_sent = s_norm
+    return " ".join(unique_sentences)
+
+def clean_text(text: str) -> str:
+    """Apply full cleaning pipeline to a raw string."""
+    if not text:
+        return ""
+    text = remove_hallucinations(text)
+    text = remove_fillers(text)
+    text = deduplicate_repeats(text)
+    return text
+
+def clean_segments(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Clean a list of segment dicts containing 'start', 'end', 'text'."""
+    if not segments:
+        return []
+    cleaned_segments = []
+    prev_text_norm = None
+    
+    for seg in segments:
+        raw_text = seg.get("text", "")
+        c_text = clean_text(raw_text)
+        if not c_text:
+            continue
+        
+        c_norm = c_text.lower()
+        if c_norm == prev_text_norm:
+            continue
+        
+        prev_text_norm = c_norm
+        cleaned_segments.append({
+            "start": seg.get("start", 0.0),
+            "end": seg.get("end", 0.0),
+            "text": c_text
+        })
+    
+    return cleaned_segments
+
+def merge_into_paragraphs(segments: List[Dict[str, Any]], target_duration_sec: float = 30.0) -> List[str]:
+    """Merge short segments into clean reading paragraphs (~30-45 seconds of content each)."""
+    if not segments:
+        return []
+    paragraphs = []
+    current_para = []
+    para_start = None
+    
+    for seg in segments:
+        if para_start is None:
+            para_start = seg.get("start", 0.0)
+        current_para.append(seg.get("text", ""))
+        
+        duration = seg.get("end", 0.0) - para_start
+        if duration >= target_duration_sec or seg.get("text", "").endswith((".", "!", "?")):
+            if duration >= target_duration_sec / 2 or not paragraphs:
+                paragraphs.append(" ".join(current_para))
+                current_para = []
+                para_start = None
+                
+    if current_para:
+        paragraphs.append(" ".join(current_para))
+        
+    return paragraphs

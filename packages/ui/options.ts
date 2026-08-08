@@ -238,7 +238,267 @@ document.addEventListener("DOMContentLoaded", async () => {
     reader.readAsText(file);
   });
 
+  // Crawler Elements
+  const crawlUrlInput = document.getElementById("crawlUrlInput") as HTMLInputElement;
+  const crawlModeSelect = document.getElementById("crawlModeSelect") as HTMLSelectElement;
+  const crawlDepthInput = document.getElementById("crawlDepthInput") as HTMLInputElement;
+  const startCrawlBtn = document.getElementById("startCrawlBtn") as HTMLButtonElement;
+  const compileHandbookBtn = document.getElementById("compileHandbookBtn") as HTMLButtonElement;
+  const crawlerTableBody = document.getElementById("crawlerTableBody") as HTMLElement;
+
+  // Transcriber Elements
+  const transcribeUrlInput = document.getElementById("transcribeUrlInput") as HTMLInputElement;
+  const startTranscribeBtn = document.getElementById("startTranscribeBtn") as HTMLButtonElement;
+  const transcriberTableBody = document.getElementById("transcriberTableBody") as HTMLElement;
+
+  // Adapter Elements
+  const adapterDomainInput = document.getElementById("adapterDomainInput") as HTMLInputElement;
+  const adapterSelectorInput = document.getElementById("adapterSelectorInput") as HTMLInputElement;
+  const addAdapterBtn = document.getElementById("addAdapterBtn") as HTMLButtonElement;
+  const adaptersTableBody = document.getElementById("adaptersTableBody") as HTMLElement;
+
+  async function fetchDaemonJobs(type: string): Promise<any[]> {
+    try {
+      const res = await fetch(`http://127.0.0.1:8765/jobs?type=${type}`);
+      if (res.ok) {
+        const data = await res.json();
+        return data.jobs || [];
+      }
+    } catch {}
+    return [];
+  }
+
+  async function renderCrawlerTable() {
+    crawlerTableBody.innerHTML = "";
+    const daemonJobs = await fetchDaemonJobs("crawl");
+    const localJobs = settingsData.crawlJobs || [];
+
+    const allJobs = [...daemonJobs, ...localJobs];
+    if (allJobs.length === 0) {
+      crawlerTableBody.innerHTML = `<tr><td colspan="5" style="color: var(--text-muted); text-align: center;">No crawl jobs running or recorded.</td></tr>`;
+      return;
+    }
+
+    allJobs.forEach((job) => {
+      const tr = document.createElement("tr");
+
+      const idTd = document.createElement("td");
+      idTd.textContent = job.url || job.id;
+
+      const modeTd = document.createElement("td");
+      modeTd.textContent = job.mode || "category";
+
+      const statusTd = document.createElement("td");
+      statusTd.textContent = job.status || "pending";
+
+      const linksTd = document.createElement("td");
+      const count = job.discovered_links ? job.discovered_links.length : (job.items ? job.items.length : 0);
+      linksTd.textContent = `${count} links`;
+
+      const actionsTd = document.createElement("td");
+      const openBtn = document.createElement("button");
+      openBtn.textContent = "Open Output";
+      openBtn.className = "btn btn-secondary";
+      openBtn.addEventListener("click", () => {
+        fetch(`http://127.0.0.1:8765/open?job=${job.id}`).catch(() => alert("Could not open output path."));
+      });
+      actionsTd.appendChild(openBtn);
+
+      tr.appendChild(idTd);
+      tr.appendChild(modeTd);
+      tr.appendChild(statusTd);
+      tr.appendChild(linksTd);
+      tr.appendChild(actionsTd);
+
+      crawlerTableBody.appendChild(tr);
+    });
+  }
+
+  async function renderTranscriberTable() {
+    transcriberTableBody.innerHTML = "";
+    const daemonJobs = await fetchDaemonJobs("transcribe");
+    const localJobs = settingsData.transcriptionJobs || [];
+
+    const allJobs = [...daemonJobs, ...localJobs];
+    if (allJobs.length === 0) {
+      transcriberTableBody.innerHTML = `<tr><td colspan="5" style="color: var(--text-muted); text-align: center;">No transcription jobs running or recorded.</td></tr>`;
+      return;
+    }
+
+    allJobs.forEach((job) => {
+      const tr = document.createElement("tr");
+
+      const titleTd = document.createElement("td");
+      titleTd.textContent = job.title || job.url;
+
+      const statusTd = document.createElement("td");
+      statusTd.textContent = job.status || "pending";
+
+      const progTd = document.createElement("td");
+      progTd.textContent = `${job.progress || (job.status === "completed" ? 100 : 0)}%`;
+
+      const outTd = document.createElement("td");
+      outTd.textContent = job.result ? (job.result.clean_docx ? "Dual DOCX ready" : "Processing") : "Queued";
+
+      const actionsTd = document.createElement("td");
+      const openBtn = document.createElement("button");
+      openBtn.textContent = "Open Transcripts";
+      openBtn.className = "btn btn-secondary";
+      openBtn.addEventListener("click", () => {
+        fetch(`http://127.0.0.1:8765/open?job=${job.id}`).catch(() => alert("Could not open transcripts folder."));
+      });
+      actionsTd.appendChild(openBtn);
+
+      tr.appendChild(titleTd);
+      tr.appendChild(statusTd);
+      tr.appendChild(progTd);
+      tr.appendChild(outTd);
+      tr.appendChild(actionsTd);
+
+      transcriberTableBody.appendChild(tr);
+    });
+  }
+
+  function renderAdaptersTable() {
+    adaptersTableBody.innerHTML = "";
+    const builtinAdapters = [
+      { id: "youtube", domainPattern: "youtube.com", customSelectors: { article: "ytd-watch-flexy" }, enabled: true },
+      { id: "instagram", domainPattern: "instagram.com", customSelectors: { article: "article" }, enabled: true },
+      { id: "reddit", domainPattern: "reddit.com", customSelectors: { article: "shreddit-post" }, enabled: true }
+    ];
+    const userAdapters = settingsData.siteAdapters || [];
+    const allAdapters = [...builtinAdapters, ...userAdapters];
+
+    allAdapters.forEach((adapter) => {
+      const tr = document.createElement("tr");
+
+      const domainTd = document.createElement("td");
+      domainTd.textContent = adapter.domainPattern;
+
+      const selectorTd = document.createElement("td");
+      selectorTd.textContent = adapter.customSelectors?.article || "default";
+
+      const statusTd = document.createElement("td");
+      statusTd.textContent = adapter.enabled ? "Active" : "Disabled";
+
+      const actionsTd = document.createElement("td");
+      const toggleBtn = document.createElement("button");
+      toggleBtn.textContent = adapter.enabled ? "Disable" : "Enable";
+      toggleBtn.className = "btn btn-secondary";
+      toggleBtn.addEventListener("click", async () => {
+        adapter.enabled = !adapter.enabled;
+        await saveSettings(settingsData);
+        renderAdaptersTable();
+      });
+      actionsTd.appendChild(toggleBtn);
+
+      tr.appendChild(domainTd);
+      tr.appendChild(selectorTd);
+      tr.appendChild(statusTd);
+      tr.appendChild(actionsTd);
+
+      adaptersTableBody.appendChild(tr);
+    });
+  }
+
+  startCrawlBtn.addEventListener("click", async () => {
+    const url = crawlUrlInput.value.trim();
+    if (!url) {
+      alert("Please enter a valid URL to crawl.");
+      return;
+    }
+    const mode = crawlModeSelect.value;
+    const depth = parseInt(crawlDepthInput.value, 10) || 2;
+
+    try {
+      const res = await fetch("http://127.0.0.1:8765/crawl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, mode, depth })
+      });
+      if (res.ok) {
+        alert("Crawl job launched successfully!");
+        crawlUrlInput.value = "";
+        renderCrawlerTable();
+      } else {
+        alert("Local helper returned status " + res.status);
+      }
+    } catch {
+      alert("Could not connect to Mac Helper Daemon on 127.0.0.1:8765.");
+    }
+  });
+
+  compileHandbookBtn.addEventListener("click", async () => {
+    try {
+      const res = await fetch("http://127.0.0.1:8765/compile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Browser Shield Sovereignty Handbook",
+          subtitle: "Master Volume of Compiled Web Captures",
+          articles: [
+            { title: "Browser Shield Architecture Guide", domain: "browser-shield.local", capturedAt: new Date().toISOString(), content: "<h1>Browser Shield Master Handbook</h1><p>Full sovereign web document compilation with Table of Contents.</p>" }
+          ]
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        alert(`Compiled Master Volume Handbook successfully: ${data.handbook_path}`);
+      } else {
+        alert("Failed to compile master volume.");
+      }
+    } catch {
+      alert("Could not reach Mac Helper Daemon at 127.0.0.1:8765.");
+    }
+  });
+
+  startTranscribeBtn.addEventListener("click", async () => {
+    const url = transcribeUrlInput.value.trim();
+    if (!url) {
+      alert("Please enter a video URL to transcribe.");
+      return;
+    }
+    try {
+      const res = await fetch("http://127.0.0.1:8765/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      if (res.ok) {
+        alert("Video transcription job enqueued!");
+        transcribeUrlInput.value = "";
+        renderTranscriberTable();
+      } else {
+        alert("Helper daemon returned an error.");
+      }
+    } catch {
+      alert("Could not reach Mac Helper Daemon at 127.0.0.1:8765.");
+    }
+  });
+
+  addAdapterBtn.addEventListener("click", async () => {
+    const pattern = adapterDomainInput.value.trim();
+    const selector = adapterSelectorInput.value.trim();
+    if (!pattern) return;
+
+    settingsData.siteAdapters = settingsData.siteAdapters || [];
+    settingsData.siteAdapters.push({
+      id: Date.now().toString(),
+      domainPattern: pattern,
+      enabled: true,
+      customSelectors: { article: selector || "article" }
+    });
+
+    await saveSettings(settingsData);
+    adapterDomainInput.value = "";
+    adapterSelectorInput.value = "";
+    renderAdaptersTable();
+  });
+
   renderGlobalSettings();
   renderRulesTable();
   renderRedirectsTable();
+  renderCrawlerTable();
+  renderTranscriberTable();
+  renderAdaptersTable();
 });

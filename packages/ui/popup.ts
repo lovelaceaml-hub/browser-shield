@@ -15,10 +15,32 @@ document.addEventListener("DOMContentLoaded", async () => {
   const toggleModifierLinks = document.getElementById("toggleModifierLinks") as HTMLInputElement;
   const toggleMediaSuite = document.getElementById("toggleMediaSuite") as HTMLInputElement;
 
+  const crawlSiteBtn = document.getElementById("crawlSiteBtn") as HTMLButtonElement;
   const captureArticleBtn = document.getElementById("captureArticleBtn") as HTMLButtonElement;
   const transcribeVideoBtn = document.getElementById("transcribeVideoBtn") as HTMLButtonElement;
   const inspectElementBtn = document.getElementById("inspectElementBtn") as HTMLButtonElement;
   const openOptionsBtn = document.getElementById("openOptionsBtn") as HTMLButtonElement;
+
+  crawlSiteBtn.addEventListener("click", async () => {
+    crawlSiteBtn.textContent = "Starting Crawl...";
+    try {
+      const activeUrl = activeHostname !== "example.com" ? (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.url : window.location.href;
+      const res = await fetch("http://127.0.0.1:8765/crawl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: activeUrl || `https://${activeHostname}`, mode: "category", depth: 2 })
+      });
+      if (res.ok) {
+        alert(`Category crawl initiated for ${activeHostname}! Open Options -> Crawler Queue Manager to track progress.`);
+      } else {
+        alert("Local helper returned an error. Ensure Mac Helper Daemon is running on 127.0.0.1:8765.");
+      }
+    } catch {
+      alert("Could not reach Mac Helper Daemon at 127.0.0.1:8765. Make sure daemon is running.");
+    } finally {
+      crawlSiteBtn.textContent = "Crawl Site / Category";
+    }
+  });
 
   // Query active tab URL
   let activeHostname = "example.com";

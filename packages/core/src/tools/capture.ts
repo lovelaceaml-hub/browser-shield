@@ -3,43 +3,52 @@
  * Extracts article text, headers, and images from the active webpage.
  */
 
+import { extractArticle, ExtractedArticle } from '../compiler/extractor';
+import { compileToMarkdown } from '../compiler/markdown';
+
 export interface CapturedArticle {
   title: string;
   url: string;
   domain: string;
   capturedAt: string;
   content: string;
+  ast?: ExtractedArticle;
+  markdown?: string;
 }
 
 export function capturePageContent(): CapturedArticle {
-  const title = document.title || "Untitled Article";
-  const url = window.location.href;
-  const domain = window.location.hostname;
+  const url = typeof window !== 'undefined' ? window.location.href : '';
+  const domain = typeof window !== 'undefined' ? window.location.hostname : '';
   const capturedAt = new Date().toLocaleString();
 
-  // Find main content container
-  const articleEl = document.querySelector("article, main, .content, .post-content") || document.body;
-  const clone = articleEl.cloneNode(true) as HTMLElement;
+  let ast: ExtractedArticle | undefined;
+  let markdown: string | undefined;
+  let title = 'Untitled Article';
+  let content = '';
 
-  // Remove scripts, styles, navs, footers
-  clone.querySelectorAll("script, style, nav, footer, iframe, svg, button").forEach((el) => el.remove());
-
-  const content = clone.innerText || clone.textContent || "";
+  if (typeof document !== 'undefined') {
+    ast = extractArticle(document, url);
+    markdown = compileToMarkdown(ast);
+    title = ast.title || document.title || 'Untitled Article';
+    content = ast.mainText || '';
+  }
 
   return {
     title,
     url,
     domain,
     capturedAt,
-    content: content.trim()
+    content: content.trim(),
+    ast,
+    markdown
   };
 }
 
 export function downloadCapturedArticleAsText(article: CapturedArticle): void {
-  const textContent = `# ${article.title}\nURL: ${article.url}\nDomain: ${article.domain}\nCaptured: ${article.capturedAt}\n\n${article.content}`;
-  const blob = new Blob([textContent], { type: "text/markdown" });
-  const a = document.createElement("a");
+  const textContent = article.markdown || `# ${article.title}\nURL: ${article.url}\nDomain: ${article.domain}\nCaptured: ${article.capturedAt}\n\n${article.content}`;
+  const blob = new Blob([textContent], { type: 'text/markdown' });
+  const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${article.title.replace(/[^a-z0-9]/gi, "_")}.md`;
+  a.download = `${article.title.replace(/[^a-z0-9]/gi, '_')}.md`;
   a.click();
 }

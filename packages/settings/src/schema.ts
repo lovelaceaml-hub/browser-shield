@@ -41,12 +41,61 @@ export interface DomainRule {
   mediaSettings?: Partial<MediaSettings>;
 }
 
+export interface CrawlItemConfig {
+  id: string;
+  url: string;
+  title: string;
+  status: 'pending' | 'crawling' | 'completed' | 'failed';
+  depth?: number;
+  error?: string;
+  addedAt: string;
+}
+
+export interface CrawlJobConfig {
+  id: string;
+  url: string;
+  title: string;
+  mode: 'category' | 'links' | 'domain';
+  status: 'pending' | 'crawling' | 'completed' | 'failed';
+  depth: number;
+  maxDepth?: number;
+  addedAt: string;
+  items: CrawlItemConfig[];
+  discoveredLinks?: string[];
+  error?: string;
+}
+
+export interface TranscriptionJobConfig {
+  id: string;
+  url: string;
+  title: string;
+  status: 'pending' | 'downloading' | 'transcribing' | 'completed' | 'failed';
+  progress?: number;
+  timestampedDocx?: string;
+  cleanDocx?: string;
+  addedAt: string;
+  error?: string;
+}
+
+export interface SiteAdapterConfig {
+  id: string;
+  domainPattern: string;
+  enabled: boolean;
+  customSelectors?: {
+    article?: string;
+    remove?: string[];
+  };
+}
+
 export interface StorageSchema {
   schemaVersion: number;
   globalSettings: FeatureSettings;
   presets: Record<string, Preset>;
   domainRules: Record<string, DomainRule>;
   redirectRules: RedirectRule[];
+  crawlJobs: CrawlJobConfig[];
+  transcriptionJobs: TranscriptionJobConfig[];
+  siteAdapters: SiteAdapterConfig[];
 }
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
@@ -94,5 +143,9 @@ export const DEFAULT_STORAGE_DATA: StorageSchema = {
   globalSettings: DEFAULT_FEATURE_SETTINGS,
   presets: BUILTIN_PRESETS,
   domainRules: {},
-  redirectRules: []
+  redirectRules: [],
+  crawlJobs: [],
+  transcriptionJobs: [],
+  siteAdapters: []
 };
+

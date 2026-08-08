@@ -20,6 +20,9 @@
       <nav class="nav-menu">
         <a href="#global" class="nav-item active">Global Settings</a>
         <a href="#rules" class="nav-item">Domain Rules</a>
+        <a href="#crawler" class="nav-item">Crawler Queue Manager</a>
+        <a href="#transcriber" class="nav-item">Transcriber Queue Manager</a>
+        <a href="#adapters" class="nav-item">Site Adapters Editor</a>
         <a href="#code" class="nav-item">Custom Code (CSS/JS)</a>
         <a href="#redirects" class="nav-item">Pattern Redirects</a>
         <a href="#backup" class="nav-item">Import / Export</a>
@@ -104,6 +107,100 @@
               </tr>
             </thead>
             <tbody id="rulesTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Crawler Queue Manager Section -->
+      <section id="crawler" class="section">
+        <h1 class="section-title">Crawler Queue Manager</h1>
+        <p class="section-subtitle">Manage web crawling jobs, multi-tab scans, and compiled master volumes.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="crawlUrlInput" placeholder="Enter URL to crawl (e.g. https://example.com/news)">
+            <select id="crawlModeSelect" class="select-input">
+              <option value="category">Category Crawler</option>
+              <option value="links">Multi-Tab / Link Scanner</option>
+              <option value="domain">Background Domain Archiver</option>
+            </select>
+            <input type="number" id="crawlDepthInput" value="2" min="1" max="5" style="width: 70px;" class="select-input">
+            <button id="startCrawlBtn" class="btn btn-primary">Launch Crawl</button>
+          </div>
+
+          <div style="margin-top: 15px;">
+            <button id="compileHandbookBtn" class="btn btn-secondary">Compile Selected into Master Handbook (.docx)</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Job ID / Target</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Discovered Links</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="crawlerTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Transcriber Queue Manager Section -->
+      <section id="transcriber" class="section">
+        <h1 class="section-title">Transcriber Queue Manager</h1>
+        <p class="section-subtitle">Manage video transcription jobs and local Whisper processing.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="transcribeUrlInput" placeholder="Enter Video URL (e.g. YouTube, Vimeo, LMS video link)">
+            <button id="startTranscribeBtn" class="btn btn-primary">Start Transcription</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Video Title / URL</th>
+                <th>Status</th>
+                <th>Progress</th>
+                <th>Outputs</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="transcriberTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Site Adapters Editor Section -->
+      <section id="adapters" class="section">
+        <h1 class="section-title">Site Adapters Editor</h1>
+        <p class="section-subtitle">Configure domain-specific cleanups, popup bypasses, and article selectors.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="adapterDomainInput" placeholder="Domain Pattern (e.g. *.medium.com)">
+            <input type="text" id="adapterSelectorInput" placeholder="Article Selector (e.g. article, .main-content)">
+            <button id="addAdapterBtn" class="btn btn-primary">Add Adapter</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Domain Pattern</th>
+                <th>Article Selector</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="adaptersTableBody">
               <!-- Dynamically populated -->
             </tbody>
           </table>

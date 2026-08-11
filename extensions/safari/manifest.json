@@ -5,7 +5,9 @@
   "description": "Personal web-behavior correction tool for Safari.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "scripting",
+    "tabs"
   ],
   "host_permissions": [
     "<all_urls>"

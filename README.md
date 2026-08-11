@@ -5,9 +5,10 @@ Personal, privacy-first web-behavior correction extension and Mac app for Safari
 ## Quick links
 
 - **Rebuild Plan (canonical):** [docs/PLAN-1-browser-shield-rebuild.md](file:///Users/anthony/Projects/browser-shield/docs/PLAN-1-browser-shield-rebuild.md)
+- **Handoff:** [docs/HANDOFF.md](file:///Users/anthony/Projects/browser-shield/docs/HANDOFF.md)
 - **Spec Document (stale, pre-rebuild):** [docs/SPEC-BROWSER-SHIELD.md](file:///Users/anthony/Projects/browser-shield/docs/SPEC-BROWSER-SHIELD.md)
-- **Storage (Google Drive):** [Browser Shield Storage](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Anthony%20Mac%20Storage/Browser%20Shield) — moving to `My Drive/Browser Shield/` during the rebuild
-- **Status:** Rebuild in progress (Steps plan, Section 1 next). Audits on 2026-08-10 found the previous "fully built" claim false — see the plan's audit summary. The video transcriber pipeline works; crawler/capture/CLI/dashboard are being rebuilt.
+- **Storage (Google Drive):** [Browser Shield Storage](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield) — emergency archive output is here; the planned legacy migration remains pending.
+- **Status:** Rebuild in progress. The separate emergency archive is running for the six public sites; Section 2 remains gated by the Section 1 reboot/review status.
 
 ## Architecture Overview
 

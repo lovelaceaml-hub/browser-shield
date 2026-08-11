@@ -352,6 +352,16 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   the local Claude CLI is not logged in. No crawler files were deleted. Section 1 setup was
   otherwise accurate.
 
+- 2026-08-11 · Emergency archive · Codex/Luna implementation with Terra review: added a
+  standalone `tools/emergency_archive.py` for Anthony's urgent private collection of the six
+  public sites. It is deliberately outside Section 2 and leaves `packages/core/src/crawler/`
+  untouched. The utility uses durable SQLite checkpoints, robots-aware rate-limited requests,
+  sitemap/wiki discovery, atomic Markdown/Word pairs, and JSON reports. Terra found and Luna
+  fixed redirect robots enforcement, paired-output rollback, and false-success reporting;
+  10 focused tests passed. A one-time background archive job now writes to
+  `My Drive/Browser Shield/`.
+  Section 2's Section 1 reboot/review gate remains open.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

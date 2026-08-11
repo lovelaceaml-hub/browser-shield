@@ -1,0 +1,32 @@
+# Browser Shield handoff
+
+## Current state
+
+The rebuild remains on the approved [plan](PLAN-1-browser-shield-rebuild.md). Section 2 has not
+started: the Section 1 reboot confirmation and final reviews are still pending.
+
+An emergency, standalone public-site archiver is running separately so Anthony can receive
+material now. It is not the Section 2 crawler platform and does not use or change
+`packages/core/src/crawler/`.
+
+## Emergency archive
+
+- Tool: `tools/emergency_archive.py`
+- Outputs: `~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Browser Shield/<site>/`
+- Durable SQLite checkpoints, logs, and JSON reports: `~/Library/Application Support/Browser Shield/`
+- First output pairs were verified for `ahnsahnghong.com` and `jerusalemmother.com`.
+
+The one-time background job honors robots.txt, a two-second host delay with jitter, public HTTP(S)-only requests,
+and retries. `watv.org` truth and faith-life run through a single job to preserve that shared
+host limit. JavaScript-only watvmedia pages beyond the static/sitemap-backed material remain
+deferred to the planned browser-tab workflow.
+
+## Verification
+
+Run the standalone tests with:
+
+```sh
+/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Users/anthony/Projects/browser-shield/tests/emergency_archive.test.py
+```
+
+The existing `npm test` suite remains the extension regression check.

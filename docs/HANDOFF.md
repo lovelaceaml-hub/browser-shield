@@ -16,6 +16,13 @@ material now. It is not the Section 2 crawler platform and does not use or chang
 - Durable SQLite checkpoints, logs, and JSON reports: `~/Library/Application Support/Browser Shield/`
 - First output pairs were verified for `ahnsahnghong.com` and `jerusalemmother.com`.
 
+On 2026-08-11, the temporary archiver's per-page Word output was corrected: each document is
+now a clean article (title, source, capture date, and article content), not a one-article
+handbook. The offline `--refresh-docx` command rebuilds existing Word files from their saved
+Markdown without revisiting any site. It also removes leaked MediaWiki title wrappers such as
+`<span class="mw-page-title-main">Worship</span>` and renames the Markdown/Word pair to the
+clean title plus its stable source hash, updating the SQLite manifest in the same transaction.
+
 Completed emergency archives: Ahnsahnghong (145 pages), Jerusalem Mother (196), Church of God Wiki
 (412), and static/sitemap-backed watvmedia (50). Watvmedia's JavaScript-only pages 2+ remain
 deferred to the planned tab-driven workflow. The watv.org Truth and Faith-Life sitemap adapter

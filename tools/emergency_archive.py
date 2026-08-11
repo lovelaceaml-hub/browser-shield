@@ -30,6 +30,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import socket
 import sqlite3
 import sys
@@ -103,6 +104,38 @@ def canonical_url(value: str) -> str:
     return urllib.parse.urlunsplit(
         (parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.query, "")
     )
+
+
+def normalize_title(value: object, fallback: str = "Untitled Article") -> str:
+    """Return a human title without HTML or leaked wrapper attributes.
+
+    MediaWiki's ``displaytitle`` occasionally arrives as a real span, while
+    older captures contain the tag-like text ``span class=mw-page-title-main``
+    after filename sanitization.  Handle both forms without transliterating
+    meaningful Unicode characters.
+    """
+
+    text = html.unescape(str(value or ""))
+    if text.lstrip().startswith("<") and ">" in text:
+        try:
+            from bs4 import BeautifulSoup
+
+            text = BeautifulSoup(text, "html.parser").get_text(" ", strip=True)
+        except ImportError:
+            text = re.sub(r"<[^>]*>", " ", text)
+    # Match the malformed, angle-bracket-free form seen in the existing wiki
+    # filenames/front matter (including underscore-sanitized variants).
+    wrapper_candidate = text.replace("_", " ")
+    wrapper = re.match(
+        r"^\s*span\s+class\s*=\s*[\"']?mw-page-title-main[\"']?>?\s*(?P<body>.*?)(?:</?\s*span\s*>|span)\s*$",
+        wrapper_candidate,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if wrapper:
+        text = wrapper.group("body")
+    text = re.sub(r"<[^>]*>", " ", html.unescape(text))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text or fallback
 
 
 def _host_matches(candidate: str, expected: str) -> bool:
@@ -879,6 +912,37 @@ class ArchiveStore:
     def manifest_for_site(self, site: str) -> list[dict[str, Any]]:
         return [dict(row) for row in self.conn.execute("SELECT * FROM manifest WHERE site=? ORDER BY url", (site,))]
 
+    def update_artifact_paths(
+        self,
+        site: str,
+        url: str,
+        old_md_path: Path,
+        old_docx_path: Path,
+        new_md_path: Path,
+        new_docx_path: Path,
+    ) -> int:
+        """Update stored artifact paths after an offline normalized rename."""
+        old_md = str(old_md_path)
+        old_docx = str(old_docx_path)
+        new_md = str(new_md_path)
+        new_docx = str(new_docx_path)
+        match_sql = "site=? AND (md_path=? OR docx_path=?"
+        match_params: list[Any] = [site, old_md, old_docx]
+        if url:
+            match_sql += " OR url=?"
+            match_params.append(url)
+        match_sql += ")"
+        with self.conn:
+            manifest_cursor = self.conn.execute(
+                f"UPDATE manifest SET md_path=?, docx_path=? WHERE {match_sql}",
+                [new_md, new_docx, *match_params],
+            )
+            items_cursor = self.conn.execute(
+                f"UPDATE items SET md_path=?, docx_path=?, updated_at=? WHERE {match_sql}",
+                [new_md, new_docx, utc_now(), *match_params],
+            )
+            return manifest_cursor.rowcount + items_cursor.rowcount
+
 
 @dataclass(frozen=True)
 class Article:
@@ -909,7 +973,7 @@ def _fallback_content(html_text: str) -> tuple[str, str, str]:
 
 def extract_article(page: FetchedPage) -> Article:
     html_text = page.html or ""
-    title = page.title_hint.strip()
+    title = normalize_title(page.title_hint, fallback="")
     content_html = ""
     content_text = ""
     try:
@@ -917,7 +981,7 @@ def extract_article(page: FetchedPage) -> Article:
 
         metadata = trafilatura.extract_metadata(html_text)
         if not title and metadata is not None:
-            title = str(getattr(metadata, "title", "") or "").strip()
+            title = normalize_title(getattr(metadata, "title", ""), fallback="")
         try:
             extracted = trafilatura.extract(html_text, output_format="html", include_links=True, include_images=True, favor_precision=True)
         except TypeError:
@@ -929,16 +993,16 @@ def extract_article(page: FetchedPage) -> Article:
         pass
     if not content_html or not content_text:
         fallback_title, fallback_html, fallback_text = _fallback_content(html_text)
-        title = title or fallback_title
+        title = title or normalize_title(fallback_title, fallback="")
         content_html = content_html or fallback_html
         content_text = content_text or fallback_text
     if not title:
         fallback_title, _, _ = _fallback_content(html_text)
-        title = fallback_title
+        title = normalize_title(fallback_title, fallback="")
     parsed = urllib.parse.urlsplit(page.url)
     if not title:
         title = parsed.path.rstrip("/").rsplit("/", 1)[-1] or parsed.netloc
-    title = re.sub(r"\s+", " ", html.unescape(title)).strip() or parsed.netloc
+    title = normalize_title(title, fallback=parsed.netloc)
     if not content_text:
         raise ValueError("page had no extractable article text")
     return Article(title, page.url, parsed.netloc, utc_now(), content_html or html.escape(content_text), content_text)
@@ -970,47 +1034,112 @@ def html_to_markdown(content_html: str, content_text: str) -> str:
 
 
 def _safe_stem(title: str, url: str) -> str:
-    cleaned = re.sub(r"[\\/*?:\"<>|]", "", title)
+    cleaned = re.sub(r"[\\/*?:\"<>|]", "", normalize_title(title))
     cleaned = re.sub(r"\s+", "_", cleaned).strip(". _") or "article"
     cleaned = cleaned[:120]
     return f"{cleaned}-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:10]}"
 
 
 def _write_docx(article: Article, temporary: Path) -> None:
-    scripts_dir = Path(__file__).resolve().parents[1] / "apps" / "macos-container" / "scripts"
-    if str(scripts_dir) not in sys.path:
-        sys.path.insert(0, str(scripts_dir))
+    """Write one clean article document, never a one-chapter handbook."""
+    from docx import Document
+    from docx.shared import Pt
+
+    document = Document()
+    title = normalize_title(article.title, fallback="Untitled Article")
+    document.core_properties.title = title
+    document.add_heading(title, level=1)
+
+    metadata = document.add_paragraph()
+    metadata.paragraph_format.space_after = Pt(12)
+    metadata_run = metadata.add_run(f"Source: {article.url}\nCaptured: {article.captured_at}")
+    metadata_run.italic = True
+    metadata_run.font.size = Pt(9)
+
+    added_content = 0
+
+    def add_paragraph(text: str, *, style: str | None = None, italic: bool = False) -> None:
+        nonlocal added_content
+        clean = re.sub(r"\s+", " ", html.unescape(text or "")).strip()
+        if not clean:
+            return
+        paragraph = document.add_paragraph(style=style)
+        run = paragraph.add_run(clean)
+        run.italic = italic
+        added_content += 1
+
+    def visit(node: Any) -> None:
+        nonlocal added_content
+        name = getattr(node, "name", None)
+        if not name:
+            add_paragraph(str(node))
+            return
+        tag = str(name).lower()
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            heading_text = normalize_title(node.get_text(" ", strip=True), fallback="")
+            if heading_text and normalize_title(heading_text, fallback="").casefold() == title.casefold() and tag == "h1":
+                return
+            if heading_text:
+                document.add_heading(heading_text, level=min(int(tag[1]), 3))
+                added_content += 1
+            return
+        if tag == "p":
+            add_paragraph(node.get_text(" ", strip=True))
+            return
+        if tag == "li":
+            add_paragraph(node.get_text(" ", strip=True), style="List Bullet")
+            return
+        if tag == "blockquote":
+            add_paragraph(node.get_text(" ", strip=True), style="Quote", italic=True)
+            return
+        if tag in {"pre", "code"}:
+            add_paragraph(node.get_text(" ", strip=True))
+            return
+        if tag == "table":
+            rows = node.find_all("tr")
+            if rows:
+                columns = max((len(row.find_all(["th", "td"], recursive=False)) for row in rows), default=0)
+                if columns:
+                    table = document.add_table(rows=len(rows), cols=columns)
+                    for row_index, row in enumerate(rows):
+                        cells = row.find_all(["th", "td"], recursive=False)
+                        for column_index, cell in enumerate(cells[:columns]):
+                            table.cell(row_index, column_index).text = re.sub(r"\s+", " ", cell.get_text(" ", strip=True)).strip()
+                    added_content += 1
+            return
+        if tag == "br":
+            return
+        # Container/inline elements: recurse so nested headings and paragraphs
+        # remain structured, while bare inline text still becomes a paragraph.
+        children = list(getattr(node, "children", []))
+        if children:
+            for child in children:
+                visit(child)
+        else:
+            add_paragraph(node.get_text(" ", strip=True))
+
     try:
-        import build_master_volume
+        from bs4 import BeautifulSoup
 
-        build_master_volume.compile_articles(
-            [
-                {
-                    "title": article.title,
-                    "url": article.url,
-                    "domain": article.domain,
-                    "capturedAt": article.captured_at,
-                    "content_html": article.content_html,
-                }
-            ],
-            str(temporary),
-            title=article.title,
-        )
-        return
+        soup = BeautifulSoup(article.content_html or "", "html.parser")
+        for child in soup.children:
+            visit(child)
     except ImportError:
-        from docx import Document
+        pass
 
-        document = Document()
-        document.add_heading(article.title, level=1)
-        document.add_paragraph(article.url)
-        for paragraph in article.content_text.split("\n"):
-            if paragraph.strip():
-                document.add_paragraph(paragraph.strip())
-        document.save(temporary)
+    if not added_content:
+        # Extraction can legitimately return plain text rather than an HTML
+        # fragment.  Preserve it rather than emitting a title-only document.
+        for paragraph in re.split(r"\n\s*\n", article.content_text or ""):
+            add_paragraph(paragraph)
+    document.save(temporary)
 
 
 def write_article_outputs(article: Article, site_slug: str, *, paths_module: Any) -> tuple[Path, Path]:
     """Write both artifacts via paths.py; verify before returning."""
+    article_title = normalize_title(article.title, fallback="Untitled Article")
+    if article_title != article.title:
+        article = Article(article_title, article.url, article.domain, article.captured_at, article.content_html, article.content_text)
     stem = _safe_stem(article.title, article.url)
     markdown = "\n".join(
         [
@@ -1041,6 +1170,271 @@ def write_article_outputs(article: Article, site_slug: str, *, paths_module: Any
     if not Path(md_path).is_file() or Path(md_path).stat().st_size <= 0 or not Path(docx_path).is_file() or Path(docx_path).stat().st_size <= 0:
         raise RuntimeError("output writer returned a missing or empty artifact")
     return Path(md_path), Path(docx_path)
+
+
+def _markdown_metadata_and_body(markdown: str) -> tuple[dict[str, str], str]:
+    metadata: dict[str, str] = {}
+    body = markdown
+    if markdown.startswith("---"):
+        marker = re.search(r"\A---\s*\n(.*?)\n---\s*\n?", markdown, re.DOTALL)
+        if marker:
+            for line in marker.group(1).splitlines():
+                if ":" not in line:
+                    continue
+                key, value = line.split(":", 1)
+                value = value.strip()
+                try:
+                    parsed = json.loads(value)
+                    value = str(parsed) if parsed is not None else ""
+                except json.JSONDecodeError:
+                    value = value.strip("\"'")
+                metadata[key.strip().lower()] = value
+            body = markdown[marker.end():]
+    return metadata, body
+
+
+def _strip_leading_markdown_title(body: str, title: str) -> str:
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        match = re.match(r"^#\s+(.+?)\s*$", line)
+        if match and normalize_title(match.group(1), fallback="").casefold() == title.casefold():
+            del lines[index]
+        break
+    return "\n".join(lines).strip()
+
+
+def markdown_to_text(markdown: str) -> str:
+    lines: list[str] = []
+    for raw_line in markdown.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("```"):
+            if lines and lines[-1] != "":
+                lines.append("")
+            continue
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^[-*+]\s+", "", line)
+        line = re.sub(r"^>\s?", "", line)
+        line = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", line)
+        lines.append(html.unescape(line))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def markdown_to_html(markdown: str) -> str:
+    """Convert the archive's small Markdown subset into readable HTML."""
+    blocks: list[str] = []
+    paragraph: list[str] = []
+    bullets: list[str] = []
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            text = html.escape(" ".join(part.strip() for part in paragraph).strip())
+            text = re.sub(r"\[([^]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
+            if text:
+                blocks.append(f"<p>{text}</p>")
+            paragraph.clear()
+
+    def flush_bullets() -> None:
+        if bullets:
+            blocks.append("<ul>" + "".join(f"<li>{html.escape(item)}</li>" for item in bullets) + "</ul>")
+            bullets.clear()
+
+    for raw_line in markdown.splitlines():
+        line = raw_line.strip()
+        if line.startswith("```"):
+            flush_paragraph()
+            flush_bullets()
+            continue
+        if not line:
+            flush_paragraph()
+            flush_bullets()
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.+)$", line)
+        if heading:
+            flush_paragraph()
+            flush_bullets()
+            blocks.append(f"<h{len(heading.group(1))}>{html.escape(heading.group(2).strip())}</h{len(heading.group(1))}>")
+            continue
+        bullet = re.match(r"^[-*+]\s+(.+)$", line)
+        if bullet:
+            flush_paragraph()
+            bullets.append(bullet.group(1).strip())
+            continue
+        quote = re.match(r"^>\s?(.+)$", line)
+        if quote:
+            flush_paragraph()
+            flush_bullets()
+            blocks.append(f"<blockquote>{html.escape(quote.group(1).strip())}</blockquote>")
+            continue
+        paragraph.append(line)
+    flush_paragraph()
+    flush_bullets()
+    return "\n".join(blocks)
+
+
+def article_from_markdown(path: Path) -> Article:
+    """Load one existing capture without touching the network."""
+    metadata, body = _markdown_metadata_and_body(path.read_text(encoding="utf-8"))
+    heading = re.search(r"^#\s+(.+?)\s*$", body, re.MULTILINE)
+    title = normalize_title(metadata.get("title") or (heading.group(1) if heading else path.stem), fallback=path.stem)
+    body = _strip_leading_markdown_title(body, title)
+    url = metadata.get("url", "")
+    domain = metadata.get("domain") or urllib.parse.urlsplit(url).netloc or "offline-archive"
+    captured_at = metadata.get("captured_at") or metadata.get("captured") or "Offline refresh"
+    content_text = markdown_to_text(body)
+    return Article(title, url, domain, captured_at, markdown_to_html(body), content_text)
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    return left.resolve(strict=False) == right.resolve(strict=False)
+
+
+def _copy_file_atomically(source: Path, destination: Path) -> None:
+    """Copy a local archive artifact without exposing a partial destination."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.",
+        suffix=".tmp",
+        dir=str(destination.parent),
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        shutil.copy2(source, temporary)
+        if not temporary.is_file() or temporary.stat().st_size <= 0:
+            raise RuntimeError(f"could not copy a usable Markdown artifact: {source}")
+        os.replace(temporary, destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def refresh_site_docx(site_key: str, *, paths_module: Any, store: ArchiveStore | None = None) -> dict[str, Any]:
+    """Regenerate only DOCX siblings from local Markdown captures."""
+    key = resolve_site_key(site_key)
+    config = SITE_CONFIGS[key]
+    site_dir = paths_module.output_root() / config.slug
+    report: dict[str, Any] = {
+        "site": key,
+        "slug": config.slug,
+        "status": "complete",
+        "offline": True,
+        "refreshed": 0,
+        "renamed": 0,
+        "failed": 0,
+        "files": [],
+        "errors": [],
+        "notes": [],
+        "database": str(store.path) if store is not None else None,
+    }
+    markdown_files = sorted(site_dir.glob("*.md")) if site_dir.is_dir() else []
+    if not markdown_files:
+        report["notes"].append(f"No Markdown captures found under {site_dir}")
+    for markdown_path in markdown_files:
+        old_docx_path = markdown_path.with_suffix(".docx")
+        new_docx_path = old_docx_path
+        new_md_created = False
+        new_docx_expected = False
+        try:
+            article = article_from_markdown(markdown_path)
+            if not article.url:
+                raise ValueError("capture has no source URL; refusing unsafe filename normalization")
+            desired_stem = _safe_stem(article.title, article.url)
+            desired_md_path = site_dir / f"{desired_stem}.md"
+            desired_docx_path = site_dir / f"{desired_stem}.docx"
+            markdown_unchanged = _same_path(markdown_path, desired_md_path)
+            docx_unchanged = _same_path(old_docx_path, desired_docx_path)
+
+            # Never overwrite an unrelated normalized artifact.  The old pair
+            # remains untouched when a title/URL collision is found.
+            for candidate, unchanged in (
+                (desired_md_path, markdown_unchanged),
+                (desired_docx_path, docx_unchanged),
+            ):
+                if not unchanged and candidate.exists():
+                    raise FileExistsError(f"normalized output collision: {candidate}")
+
+            if not markdown_unchanged:
+                _copy_file_atomically(markdown_path, desired_md_path)
+                new_md_created = True
+
+            new_docx_expected = not docx_unchanged
+            new_docx_path = Path(
+                paths_module.write_via_temp(
+                    config.slug,
+                    desired_docx_path.name,
+                    lambda temporary: _write_docx(article, temporary),
+                )
+            )
+            if not new_docx_path.is_file() or new_docx_path.stat().st_size <= 0:
+                raise RuntimeError("DOCX writer returned an empty file")
+
+            if store is not None:
+                store.update_artifact_paths(
+                    key,
+                    article.url,
+                    markdown_path,
+                    old_docx_path,
+                    desired_md_path,
+                    new_docx_path,
+                )
+
+            # Remove the malformed siblings only after the new pair and the
+            # durable SQLite paths have both been verified.
+            renamed = not markdown_unchanged or not _same_path(old_docx_path, new_docx_path)
+            if not markdown_unchanged and markdown_path.exists():
+                try:
+                    markdown_path.unlink()
+                except OSError as exc:
+                    report["notes"].append(f"could not remove old Markdown after rename: {markdown_path} ({exc})")
+            if not _same_path(old_docx_path, new_docx_path) and old_docx_path.exists():
+                try:
+                    old_docx_path.unlink()
+                except OSError as exc:
+                    report["notes"].append(f"could not remove old DOCX after rename: {old_docx_path} ({exc})")
+
+            report["refreshed"] += 1
+            if renamed:
+                report["renamed"] += 1
+            report["files"].append(
+                {
+                    "markdown": str(desired_md_path),
+                    "docx": str(new_docx_path),
+                    "previous_markdown": str(markdown_path) if not markdown_unchanged else None,
+                    "previous_docx": str(old_docx_path) if not _same_path(old_docx_path, new_docx_path) else None,
+                }
+            )
+        except Exception as exc:
+            # A failure must leave the original capture available for a later
+            # retry.  The trusted writer is already atomic for DOCX; remove any
+            # newly-created normalized siblings from this attempt.
+            if new_md_created:
+                desired_md_path = locals().get("desired_md_path")
+                if isinstance(desired_md_path, Path) and desired_md_path.exists():
+                    desired_md_path.unlink()
+            if new_docx_expected:
+                for candidate in {old_docx_path, new_docx_path, locals().get("desired_docx_path")}:
+                    if isinstance(candidate, Path) and not _same_path(candidate, old_docx_path) and candidate.exists():
+                        candidate.unlink()
+            if isinstance(exc, ValueError) and str(exc).startswith("capture has no source URL"):
+                report["notes"].append(f"skipped unsafe filename normalization: {markdown_path}")
+                continue
+            report["failed"] += 1
+            report["errors"].append(f"{markdown_path}: {exc}")
+    if report["failed"]:
+        report["status"] = "partial"
+    return report
+
+
+def write_report_file(report_dir: Path, site_key: str, report: Mapping[str, Any]) -> Path:
+    """Atomically write a JSON report for either online or offline mode."""
+    report_dir.mkdir(parents=True, exist_ok=True)
+    destination = report_dir / f"{SITE_CONFIGS[site_key].slug}.json"
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(temporary, destination)
+    return destination
 
 
 def _row_to_item(row: sqlite3.Row) -> DiscoveredItem:
@@ -1194,6 +1588,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--all", action="store_true", help="Archive all six configured sites")
     parser.add_argument("--discover", action="store_true", help="Discover and checkpoint URLs only; do not download articles")
     parser.add_argument("--archive", action="store_true", help="Discover and archive pages (the default; explicit for scripts)")
+    parser.add_argument("--refresh-docx", action="store_true", help="Offline: regenerate DOCX siblings from existing Markdown captures")
     parser.add_argument("--db", type=Path, default=default_database_path(), help="SQLite checkpoint path")
     parser.add_argument("--limit", type=int, default=None, help="Process at most this many pending pages per site; repeat with the same DB to resume")
     parser.add_argument("--max-attempts", type=int, default=DEFAULT_RETRIES + 1, help="Attempts per page including the first request")
@@ -1209,6 +1604,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.discover and args.archive:
         parser.error("choose at most one of --discover or --archive")
+    if args.refresh_docx and (args.discover or args.archive):
+        parser.error("--refresh-docx cannot be combined with --discover or --archive")
     if args.all == bool(args.sites):
         parser.error("choose exactly one of --all or one or more --site values")
     try:
@@ -1222,20 +1619,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     sys.path.insert(0, str(daemon_dir))
     import paths as paths_module
 
+    report_dir = (args.report_dir or (args.db.parent / "reports")).expanduser()
+    if args.refresh_docx:
+        overall_failed = False
+        refresh_store = ArchiveStore(args.db)
+        try:
+            for key in site_keys:
+                report = refresh_site_docx(key, paths_module=paths_module, store=refresh_store)
+                if report["failed"]:
+                    overall_failed = True
+                try:
+                    report_path = write_report_file(report_dir, key, report)
+                except OSError as exc:
+                    overall_failed = True
+                    LOGGER.error("could not write offline report for %s: %s", key, exc)
+                    report_path = None
+                print(json.dumps({**report, "report_path": str(report_path) if report_path else None}, ensure_ascii=False), flush=True)
+        finally:
+            refresh_store.close()
+        return 1 if overall_failed else 0
+
     limiter = HostRateLimiter(args.min_host_delay, args.jitter)
     client = HttpClient(limiter=limiter, retries=max(0, args.max_attempts - 1))
     robots = RobotsChecker(client)
     store = ArchiveStore(args.db)
-    report_dir = (args.report_dir or (args.db.parent / "reports")).expanduser()
     report_dir.mkdir(parents=True, exist_ok=True)
-
-    def write_report(site_key: str, report: Mapping[str, Any]) -> Path:
-        """Atomically replace the per-site report and return its path."""
-        destination = report_dir / f"{SITE_CONFIGS[site_key].slug}.json"
-        temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(temporary, destination)
-        return destination
 
     overall_failed = False
     try:
@@ -1272,7 +1680,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if report.get("status") == "failed":
                 overall_failed = True
             try:
-                report_path = write_report(key, report)
+                report_path = write_report_file(report_dir, key, report)
             except OSError as exc:
                 # The SQLite run row remains the durable report if a mounted
                 # report directory disappears while a long job is running.

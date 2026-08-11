@@ -81,6 +81,286 @@ class EmergencyArchiveTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("http", reason)
 
+    def test_title_normalization_removes_html_and_wiki_wrapper_leaks(self):
+        self.assertEqual(
+            ARCHIVE.normalize_title('<span class="mw-page-title-main">Worship</span>'),
+            "Worship",
+        )
+        self.assertEqual(
+            ARCHIVE.normalize_title("span class=mw-page-title-mainWorshipspan"),
+            "Worship",
+        )
+        self.assertEqual(
+            ARCHIVE.normalize_title("span class=mw-page-title-main>Worship</span>"),
+            "Worship",
+        )
+        self.assertEqual(ARCHIVE.normalize_title("  Café &amp; 東京  "), "Café & 東京")
+
+    def test_single_docx_is_clean_article_not_handbook(self):
+        from docx import Document
+
+        article = ARCHIVE.Article(
+            "Worship",
+            "https://churchofgod.wiki/en/index.php?title=Worship",
+            "churchofgod.wiki",
+            "2026-08-11T00:00:00+00:00",
+            "<h1>Worship</h1><h2>Meaning</h2><p>Body text.</p><ul><li>One point</li></ul>",
+            "Worship\nMeaning\nBody text.\nOne point",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "article.docx"
+            ARCHIVE._write_docx(article, target)
+            document = Document(target)
+            paragraphs = [paragraph.text for paragraph in document.paragraphs]
+            joined = "\n".join(paragraphs)
+            self.assertEqual(paragraphs[0], "Worship")
+            self.assertIn("Source: https://churchofgod.wiki/en/index.php?title=Worship", joined)
+            self.assertIn("Captured: 2026-08-11T00:00:00+00:00", joined)
+            self.assertIn("Meaning", joined)
+            self.assertIn("Body text.", joined)
+            self.assertIn("One point", joined)
+            for boilerplate in ("Articles Included", "Table of Contents", "Executive Summary", "Compiled On"):
+                self.assertNotIn(boilerplate, joined)
+
+    def test_output_frontmatter_and_filename_use_normalized_title(self):
+        article = ARCHIVE.Article(
+            "<span class=\"mw-page-title-main\">Worship</span>",
+            "https://churchofgod.wiki/en/index.php?title=Worship",
+            "churchofgod.wiki",
+            "2026-08-11T00:00:00+00:00",
+            "<p>Body.</p>",
+            "Body.",
+        )
+        class LocalPaths:
+            def __init__(self, root):
+                self.root = Path(root)
+
+            def write_text(self, slug, filename, content):
+                target = self.root / slug / filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                return target
+
+            def write_via_temp(self, slug, filename, writer):
+                target = self.root / slug / filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                temporary = target.with_suffix(target.suffix + ".tmp")
+                writer(temporary)
+                temporary.replace(target)
+                return target
+
+        with tempfile.TemporaryDirectory() as temp:
+            md_path, _ = ARCHIVE.write_article_outputs(article, "churchofgod.wiki", paths_module=LocalPaths(temp))
+            self.assertEqual(md_path.stem.split("-")[0], "Worship")
+            self.assertIn('title: "Worship"', md_path.read_text(encoding="utf-8"))
+
+    def test_offline_refresh_docx_reads_markdown_without_http(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "churchofgod.wiki"
+            site_dir.mkdir()
+            markdown_path = site_dir / "span_class=mw-page-title-mainWorshipspan-fake.md"
+            source_url = "https://churchofgod.wiki/en/index.php?title=Worship"
+            markdown_path.write_text(
+                "---\n"
+                'title: "<span class=\"mw-page-title-main\">Worship</span>"\n'
+                f'url: "{source_url}"\n'
+                'domain: "churchofgod.wiki"\n'
+                'captured_at: "2026-08-11T00:00:00+00:00"\n'
+                "---\n\n"
+                "# <span class=\"mw-page-title-main\">Worship</span>\n\n"
+                "A preserved offline paragraph.\n",
+                encoding="utf-8",
+            )
+            old_docx = markdown_path.with_suffix(".docx")
+            old_docx.write_bytes(b"legacy docx placeholder")
+            checkpoint = root / "checkpoint.sqlite3"
+            store = ARCHIVE.ArchiveStore(checkpoint)
+            store.enqueue("churchofgod.wiki", [ARCHIVE.DiscoveredItem(source_url)])
+            store.record_success(
+                "churchofgod.wiki",
+                source_url,
+                "<span class=\"mw-page-title-main\">Worship</span>",
+                "2026-08-11T00:00:00+00:00",
+                markdown_path,
+                old_docx,
+            )
+            store.close()
+            old_root = os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT")
+            os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = str(root)
+            try:
+                with patch.object(ARCHIVE, "HttpClient", side_effect=AssertionError("offline refresh must not create HTTP client")):
+                    code = ARCHIVE.main(
+                        [
+                            "--site",
+                            "churchofgod.wiki",
+                            "--refresh-docx",
+                            "--db",
+                            str(checkpoint),
+                            "--report-dir",
+                            str(root / "reports"),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                normalized_stem = ARCHIVE._safe_stem("Worship", source_url)
+                refreshed_markdown = site_dir / f"{normalized_stem}.md"
+                refreshed_docx = site_dir / f"{normalized_stem}.docx"
+                self.assertTrue(refreshed_markdown.is_file())
+                self.assertTrue(refreshed_docx.is_file())
+                self.assertFalse(markdown_path.exists())
+                self.assertFalse(old_docx.exists())
+                self.assertIn(source_url, refreshed_markdown.read_text(encoding="utf-8"))
+                report = __import__("json").loads((root / "reports" / "churchofgod.wiki.json").read_text())
+                self.assertTrue(report["offline"])
+                self.assertEqual(report["refreshed"], 1)
+                self.assertEqual(report["renamed"], 1)
+                self.assertEqual(report["failed"], 0)
+                updated = ARCHIVE.ArchiveStore(checkpoint)
+                manifest = updated.manifest_for_site("churchofgod.wiki")
+                self.assertEqual(len(manifest), 1)
+                self.assertEqual(manifest[0]["md_path"], str(refreshed_markdown))
+                self.assertEqual(manifest[0]["docx_path"], str(refreshed_docx))
+                item = updated.conn.execute(
+                    "SELECT md_path, docx_path FROM items WHERE site=? AND url=?",
+                    ("churchofgod.wiki", source_url),
+                ).fetchone()
+                self.assertEqual(tuple(item), (str(refreshed_markdown), str(refreshed_docx)))
+                updated.close()
+                from docx import Document
+
+                text = "\n".join(paragraph.text for paragraph in Document(refreshed_docx).paragraphs)
+                self.assertIn("Worship", text)
+                self.assertIn("A preserved offline paragraph.", text)
+                self.assertNotIn("mw-page-title-main", text)
+            finally:
+                if old_root is None:
+                    os.environ.pop("BROWSER_SHIELD_OUTPUT_ROOT", None)
+                else:
+                    os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = old_root
+
+    def test_offline_refresh_updates_watv_slash_key_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            source_url = "https://watv.org/bible_word/the-truth"
+            markdown_path = site_dir / "legacy-truth-capture.md"
+            markdown_path.write_text(
+                "---\n"
+                'title: "The Truth"\n'
+                f'url: "{source_url}"\n'
+                'domain: "watv.org"\n'
+                'captured_at: "2026-08-11T00:00:00+00:00"\n'
+                "---\n\n"
+                "# The Truth\n\n"
+                "A preserved Watv article.\n",
+                encoding="utf-8",
+            )
+            old_docx = markdown_path.with_suffix(".docx")
+            old_docx.write_bytes(b"legacy watv docx")
+            checkpoint = root / "checkpoint.sqlite3"
+            store = ARCHIVE.ArchiveStore(checkpoint)
+            store.enqueue("watv.org/truth", [ARCHIVE.DiscoveredItem(source_url)])
+            store.record_success(
+                "watv.org/truth",
+                source_url,
+                "The Truth",
+                "2026-08-11T00:00:00+00:00",
+                markdown_path,
+                old_docx,
+            )
+            store.close()
+            old_root = os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT")
+            os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = str(root)
+            try:
+                with patch.object(ARCHIVE, "HttpClient", side_effect=AssertionError("offline refresh must not create HTTP client")):
+                    code = ARCHIVE.main(
+                        [
+                            "--site",
+                            "watv.org/truth",
+                            "--refresh-docx",
+                            "--db",
+                            str(checkpoint),
+                            "--report-dir",
+                            str(root / "reports"),
+                        ]
+                    )
+                self.assertEqual(code, 0)
+                normalized_stem = ARCHIVE._safe_stem("The Truth", source_url)
+                refreshed_markdown = site_dir / f"{normalized_stem}.md"
+                refreshed_docx = site_dir / f"{normalized_stem}.docx"
+                self.assertTrue(refreshed_markdown.is_file())
+                self.assertTrue(refreshed_docx.is_file())
+                self.assertFalse(markdown_path.exists())
+                self.assertFalse(old_docx.exists())
+                updated = ARCHIVE.ArchiveStore(checkpoint)
+                manifest = updated.manifest_for_site("watv.org/truth")
+                self.assertEqual(len(manifest), 1)
+                self.assertEqual(manifest[0]["md_path"], str(refreshed_markdown))
+                self.assertEqual(manifest[0]["docx_path"], str(refreshed_docx))
+                item = updated.conn.execute(
+                    "SELECT md_path, docx_path FROM items WHERE site=? AND url=?",
+                    ("watv.org/truth", source_url),
+                ).fetchone()
+                self.assertEqual(tuple(item), (str(refreshed_markdown), str(refreshed_docx)))
+                updated.close()
+            finally:
+                if old_root is None:
+                    os.environ.pop("BROWSER_SHIELD_OUTPUT_ROOT", None)
+                else:
+                    os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = old_root
+
+    def test_offline_refresh_preserves_originals_on_normalized_collision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "churchofgod.wiki"
+            site_dir.mkdir()
+            source_url = "https://churchofgod.wiki/en/index.php?title=Worship"
+            old_markdown = site_dir / "legacy-worship.md"
+            old_markdown.write_text(
+                "---\n"
+                'title: "<span class=\"mw-page-title-main\">Worship</span>"\n'
+                f'url: "{source_url}"\n'
+                "---\n\n"
+                "Preserve this source on collision.\n",
+                encoding="utf-8",
+            )
+            old_docx = old_markdown.with_suffix(".docx")
+            old_docx.write_bytes(b"legacy source docx")
+            normalized_stem = ARCHIVE._safe_stem("Worship", source_url)
+            conflicting_markdown = site_dir / f"{normalized_stem}.md"
+            conflicting_docx = site_dir / f"{normalized_stem}.docx"
+            conflicting_markdown.write_text("already normalized content\n", encoding="utf-8")
+            conflicting_docx.write_bytes(b"do not overwrite")
+            old_root = os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT")
+            os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = str(root)
+            try:
+                with patch.object(ARCHIVE, "HttpClient", side_effect=AssertionError("offline refresh must not create HTTP client")):
+                    code = ARCHIVE.main(
+                        [
+                            "--site",
+                            "churchofgod.wiki",
+                            "--refresh-docx",
+                            "--db",
+                            str(root / "checkpoint.sqlite3"),
+                            "--report-dir",
+                            str(root / "reports"),
+                        ]
+                    )
+                self.assertEqual(code, 1)
+                self.assertTrue(old_markdown.is_file())
+                self.assertTrue(old_docx.is_file())
+                self.assertEqual(conflicting_markdown.read_text(encoding="utf-8"), "already normalized content\n")
+                self.assertEqual(conflicting_docx.read_bytes(), b"do not overwrite")
+                report = __import__("json").loads((root / "reports" / "churchofgod.wiki.json").read_text())
+                self.assertEqual(report["failed"], 1)
+                self.assertEqual(report["refreshed"], 0)
+            finally:
+                if old_root is None:
+                    os.environ.pop("BROWSER_SHIELD_OUTPUT_ROOT", None)
+                else:
+                    os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = old_root
+
     def test_rate_limiter_enforces_minimum_and_jitter(self):
         current = [0.0]
         sleeps: list[float] = []

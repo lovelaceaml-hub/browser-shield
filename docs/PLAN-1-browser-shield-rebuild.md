@@ -369,6 +369,18 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   zero discovery can no longer appear complete. The 13 focused tests passed; only the two
   corrected watv.org archives remain to run.
 
+- 2026-08-11 · Emergency archive output correction · Codex/Luna implementation with Terra
+  review: replaced the accidental one-article handbook Word renderer with a clean per-article
+  Word layout and normalized leaked HTML/MediaWiki title wrappers. Added an offline Word refresh
+  mode that rebuilds from the locally saved Markdown without network access. The 17 focused
+  tests passed; paused Watv jobs will use the corrected renderer when resumed.
+
+- 2026-08-11 · Emergency archive filename correction · Codex/Luna implementation with Terra
+  review: extended the offline refresh to rename legacy malformed Markdown/Word pairs to clean
+  title-plus-source-hash names and update both SQLite manifest tables atomically. A Watv slash
+  key versus Drive-slug regression was found by Terra and fixed before any live refresh; all 19
+  focused tests passed.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

@@ -16,11 +16,14 @@ import subprocess
 import threading
 import time
 import argparse
-import tempfile
+import ipaddress
+import socket
 from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from html.parser import HTMLParser
+import requests
+import paths
 
 # Path resolutions
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -50,53 +53,37 @@ def is_valid_host(host_header: str) -> bool:
     hostname = host_clean.split(":")[0]
     return hostname in {"127.0.0.1", "localhost"}
 
+MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024
+REQUEST_TIMEOUT_SECONDS = 15
+ALLOWED_DASHBOARD_ORIGIN = "http://127.0.0.1:8765"
+
+
 def sanitize_filename(name: str) -> str:
-    name = re.sub(r'[\\/*?:"<>|]', "", name)
-    name = re.sub(r'\s+', "_", name)
-    return name.strip("_") or "doc"
+    return paths.sanitize_filename(name, fallback="doc")
 
-DRIVE_ROOT = os.path.expanduser("~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Anthony Mac Storage/Browser Shield")
 
-def get_default_captures_dir() -> str:
-    if os.path.exists(os.path.dirname(DRIVE_ROOT)):
-        d = os.path.join(DRIVE_ROOT, "Website Captures")
-        os.makedirs(d, exist_ok=True)
-        return d
-    return os.path.expanduser("~/Downloads/Website Captures")
-
-def get_default_transcripts_dir() -> str:
-    if os.path.exists(os.path.dirname(DRIVE_ROOT)):
-        d = os.path.join(DRIVE_ROOT, "Video Transcripts")
-        os.makedirs(d, exist_ok=True)
-        return d
-    return os.path.expanduser("~/Documents/Video Transcripts")
-
-def is_path_allowed(target_path: str) -> bool:
-    if not target_path:
-        return False
+def is_safe_remote_url(value: object) -> tuple[bool, str]:
+    """Permit only HTTP(S) URLs whose resolved addresses are public."""
+    if not isinstance(value, str) or not value.strip():
+        return False, "URL is required"
     try:
-        real_target = os.path.realpath(target_path)
-    except Exception:
-        return False
-
-    allowed_bases = [
-        os.path.realpath(os.path.expanduser("~/Downloads/Website Captures")),
-        os.path.realpath(os.path.expanduser("~/Documents/Video Transcripts")),
-        os.path.realpath(get_default_captures_dir()),
-        os.path.realpath(get_default_transcripts_dir()),
-        os.path.realpath("/tmp"),
-        os.path.realpath(os.path.expanduser("/tmp")),
-        os.path.realpath(tempfile.gettempdir())
-    ]
-
-    for base in allowed_bases:
-        try:
-            common = os.path.commonpath([real_target, base])
-            if common == base:
-                return True
-        except Exception:
-            continue
-    return False
+        parsed = urllib.parse.urlparse(value)
+        if parsed.scheme not in {"http", "https"}:
+            return False, "URL must use http or https"
+        if not parsed.hostname or parsed.username or parsed.password:
+            return False, "URL must name a host without credentials"
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            return False, "URL has an invalid port"
+        addresses = {entry[4][0] for entry in socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)}
+        if not addresses:
+            return False, "URL host did not resolve"
+        for address in addresses:
+            ip = ipaddress.ip_address(address)
+            if not ip.is_global:
+                return False, "URL host resolves to a non-public address"
+    except (OSError, ValueError):
+        return False, "URL host could not be resolved safely"
+    return True, ""
 
 class LinkExtractor(HTMLParser):
     def __init__(self, base_url: str):
@@ -126,19 +113,19 @@ class LinkExtractor(HTMLParser):
                             self.links.append(clean_url)
 
 def extract_links_from_url(url: str, timeout: int = 10) -> list:
-    import ssl
-    ctx = ssl._create_unverified_context()
+    allowed, reason = is_safe_remote_url(url)
+    if not allowed:
+        raise ValueError(reason)
     headers = {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
-    req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            html_bytes = resp.read()
-            html_text = html_bytes.decode("utf-8", errors="ignore")
-            parser = LinkExtractor(url)
-            parser.feed(html_text)
-            return parser.links
+        response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)
+        response.raise_for_status()
+        html_text = response.content.decode("utf-8", errors="ignore")
+        parser = LinkExtractor(url)
+        parser.feed(html_text)
+        return parser.links
     except Exception as e:
         print(f"Error crawling URL {url}: {e}", file=sys.stderr)
         return []
@@ -165,8 +152,19 @@ def crawl_url_depth(start_url: str, depth: int = 1, max_links: int = 50) -> list
     return discovered
 
 class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
+    def _origin_is_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        if origin == ALLOWED_DASHBOARD_ORIGIN:
+            return True
+        return origin.startswith("chrome-extension://") and len(origin) > len("chrome-extension://")
+
     def _set_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and self._origin_is_allowed():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Requested-With")
 
@@ -181,6 +179,8 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": message}, status_code=status_code)
 
     def do_OPTIONS(self):
+        if not self._verify_host() or not self._verify_origin():
+            return
         self.send_response(204)
         self._set_cors_headers()
         self.end_headers()
@@ -192,9 +192,15 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _verify_origin(self) -> bool:
+        if not self._origin_is_allowed():
+            self._send_error("Forbidden: Origin is not allowed", status_code=403)
+            return False
+        return True
+
     def do_GET(self):
         try:
-            if not self._verify_host():
+            if not self._verify_host() or not self._verify_origin():
                 return
 
             parsed_url = urllib.parse.urlparse(self.path)
@@ -253,13 +259,16 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     if job and job.get("result"):
                         res = job["result"]
                         target_path = res.get("main_file") or res.get("clean_docx") or res.get("timestamped_docx") or res.get("handbook_path") or res.get("docx_path")
+                    else:
+                        self._send_error("Job has no output file", status_code=404)
+                        return
 
-                if not target_path or not os.path.exists(target_path):
-                    self._send_error("File or directory not found", status_code=404)
+                if not target_path or not paths.is_output_path(target_path):
+                    self._send_error("Forbidden: Path outside allowed output directories", status_code=403)
                     return
 
-                if not is_path_allowed(target_path):
-                    self._send_error("Forbidden: Path outside allowed output directories", status_code=403)
+                if not os.path.exists(target_path):
+                    self._send_error("File or directory not found", status_code=404)
                     return
 
                 try:
@@ -275,13 +284,27 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            if not self._verify_host():
+            if not self._verify_host() or not self._verify_origin():
                 return
 
             parsed_url = urllib.parse.urlparse(self.path)
             path = parsed_url.path.rstrip("/")
 
-            content_length = int(self.headers.get("Content-Length", 0))
+            content_length_header = self.headers.get("Content-Length")
+            if content_length_header is None:
+                self._send_error("Content-Length header is required", status_code=411)
+                return
+            try:
+                content_length = int(content_length_header)
+            except ValueError:
+                self._send_error("Invalid Content-Length header", status_code=400)
+                return
+            if content_length < 0:
+                self._send_error("Invalid Content-Length header", status_code=400)
+                return
+            if content_length > MAX_REQUEST_BODY_BYTES:
+                self._send_error("Request body exceeds the 12 MiB limit", status_code=413)
+                return
             body_bytes = self.rfile.read(content_length) if content_length > 0 else b"{}"
 
             try:
@@ -302,7 +325,6 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 audio_only = body.get("audio_only", True)
                 language = body.get("language", None)
-                output_dir = body.get("output_dir", None)
 
                 job_id = f"job_{uuid.uuid4().hex[:8]}"
                 job_record = {
@@ -322,7 +344,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 threading.Thread(
                     target=self._run_transcription_worker,
-                    args=(job_id, url, audio_only, language, output_dir),
+                    args=(job_id, url, audio_only, language),
                     daemon=True
                 ).start()
 
@@ -338,6 +360,10 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                 url = body.get("url")
                 if not url:
                     self._send_error("Missing required parameter: url")
+                    return
+                url_is_safe, url_error = is_safe_remote_url(url)
+                if not url_is_safe:
+                    self._send_error(f"Unsafe crawl URL: {url_error}", status_code=400)
                     return
 
                 mode = body.get("mode", "category")
@@ -394,21 +420,18 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 title = art_data.get("title", "Captured Article")
                 url = art_data.get("url", "")
+                url_is_safe, url_error = is_safe_remote_url(url)
+                if not url_is_safe:
+                    self._send_error(f"Unsafe capture URL: {url_error}", status_code=400)
+                    return
                 domain = art_data.get("domain") or urllib.parse.urlparse(url).netloc or "web"
                 content = art_data.get("content_html") or art_data.get("content") or art_data.get("text") or art_data.get("mainText") or ""
                 captured_at = art_data.get("capturedAt") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                out_dir = body.get("output_dir") or get_default_captures_dir()
-                domain_dir = os.path.join(out_dir, sanitize_filename(domain))
-                os.makedirs(domain_dir, exist_ok=True)
-
                 safe_title = sanitize_filename(title)
-                md_path = os.path.join(domain_dir, f"{safe_title}.md")
-                docx_path = os.path.join(domain_dir, f"{safe_title}.docx")
 
                 md_text = f"# {title}\n\n**Source:** {url}  \n**Domain:** {domain}  \n**Captured:** {captured_at}  \n\n---\n\n{content}\n"
-                with open(md_path, "w", encoding="utf-8") as f:
-                    f.write(md_text)
+                md_path = paths.write_text("_other", f"{safe_title}.md", md_text)
 
                 article_obj = {
                     "title": title,
@@ -418,15 +441,20 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     "content": content
                 }
                 try:
-                    build_master_volume.compile_articles([article_obj], docx_path, title=title)
+                    docx_path = paths.write_via_temp(
+                        "_other",
+                        f"{safe_title}.docx",
+                        lambda temporary: build_master_volume.compile_articles([article_obj], str(temporary), title=title),
+                    )
                 except Exception as e:
-                    print(f"Warning: docx generation failed: {e}", file=sys.stderr)
+                    self._send_error(f"Failed to generate capture document: {e}", status_code=500)
+                    return
 
                 self._send_json({
                     "ok": True,
                     "title": title,
-                    "docx_path": docx_path,
-                    "md_path": md_path
+                    "docx_path": str(docx_path),
+                    "md_path": str(md_path)
                 })
                 return
 
@@ -443,20 +471,22 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 title = body.get("title") or "Website Captures — Master Volume Handbook"
                 subtitle = body.get("subtitle") or "Compiled Web Articles & Sovereignty Archive"
-                out_dir = body.get("output_dir") or get_default_captures_dir()
 
                 if not articles:
                     self._send_error("Missing articles array in compile payload")
                     return
 
                 safe_name = sanitize_filename(title)
-                handbook_path = os.path.join(out_dir, f"{safe_name}.docx")
 
                 try:
-                    build_master_volume.build_master_volume_docx(articles, handbook_path, title=title, subtitle=subtitle)
+                    handbook_path = paths.write_via_temp(
+                        "_other",
+                        f"{safe_name}.docx",
+                        lambda temporary: build_master_volume.build_master_volume_docx(articles, str(temporary), title=title, subtitle=subtitle),
+                    )
                     self._send_json({
                         "ok": True,
-                        "handbook_path": handbook_path,
+                        "handbook_path": str(handbook_path),
                         "articles_compiled": len(articles)
                     })
                 except Exception as e:
@@ -506,7 +536,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_error(f"Request processing error: {e}", status_code=400)
 
-    def _run_transcription_worker(self, job_id: str, url: str, audio_only: bool, language: str, output_dir: str):
+    def _run_transcription_worker(self, job_id: str, url: str, audio_only: bool, language: str):
         with JOBS_LOCK:
             if job_id in JOBS:
                 JOBS[job_id]["status"] = "running"
@@ -518,7 +548,6 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                 url=url,
                 audio_only=audio_only,
                 language=language,
-                output_dir=output_dir
             )
             with JOBS_LOCK:
                 if job_id in JOBS:
@@ -561,37 +590,24 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
     def _list_documents(self, category_filter: str = None) -> list:
         documents = []
-
-        dirs_to_scan = []
-        if not category_filter or category_filter == "captures":
-            dirs_to_scan.append(("captures", get_default_captures_dir()))
-            dirs_to_scan.append(("captures", os.path.expanduser("~/Downloads/Website Captures")))
-        if not category_filter or category_filter == "transcripts":
-            dirs_to_scan.append(("transcripts", get_default_transcripts_dir()))
-            dirs_to_scan.append(("transcripts", os.path.expanduser("~/Documents/Video Transcripts")))
-
-        seen_paths = set()
-        for cat, base_dir in dirs_to_scan:
-            if not os.path.exists(base_dir):
-                continue
-            for root, _, files in os.walk(base_dir):
-                for f in files:
-                    if f.endswith((".docx", ".md")):
-                        full_path = os.path.realpath(os.path.join(root, f))
-                        if full_path in seen_paths:
-                            continue
-                        seen_paths.add(full_path)
-                        try:
-                            stat = os.stat(full_path)
-                            documents.append({
-                                "title": os.path.splitext(f)[0],
-                                "path": full_path,
-                                "size": stat.st_size,
-                                "modifiedAt": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                                "category": cat
-                            })
-                        except Exception:
-                            pass
+        base_dir = paths.output_root()
+        if not base_dir.exists():
+            return documents
+        for root, _, files in os.walk(base_dir):
+            for f in files:
+                if f.endswith((".docx", ".md")):
+                    full_path = os.path.realpath(os.path.join(root, f))
+                    try:
+                        stat = os.stat(full_path)
+                        documents.append({
+                            "title": os.path.splitext(f)[0],
+                            "path": full_path,
+                            "size": stat.st_size,
+                            "modifiedAt": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                            "category": "captures" if category_filter != "transcripts" else "transcripts"
+                        })
+                    except Exception:
+                        pass
 
         documents.sort(key=lambda d: d.get("modifiedAt", ""), reverse=True)
         return documents

@@ -334,6 +334,24 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   **gpt-5.6-terra · high** (the setup line's fallback) for Section 1. No implementation done
   in the planning chat.
 
+- 2026-08-10 · Section 1 · Codex (gpt-5.6-terra · high, Anthony-selected fallback): created
+  `docs/rollback/2026-08-10/` from the pre-change plist, Python 3.13 package inventory, and
+  extension `dist/`; installed the required Python 3.13 packages. Hardened the loopback daemon
+  per Architecture #4 (Host and exact Origin policy, 12 MiB body limit, public HTTP(S)-only
+  crawl/capture URLs, verified TLS requests, and allowlist-first `/open`). Replaced
+  caller-chosen output folders with atomic writers in `paths.py`, targeting `My Drive/Browser
+  Shield/<slug>/`; direct Section 1 captures use `_other/`. Added idempotent LaunchAgent
+  install/uninstall scripts with the fixed Python 3.13 path and Homebrew/ffmpeg PATH; fixed the
+  transcript cleaner to preserve meaningful “you know” phrases. Verified: plist lint and Python
+  syntax checks passed; `npm test` passed (69 tests); `install_daemon.sh` installed a running
+  LaunchAgent and `/status` returned OK; hostile Origin POST returned 403; dashboard-origin
+  capture returned 200 and wrote docx + markdown to `My Drive/Browser Shield/_other/`;
+  `launchctl kickstart -k` recovered; `uninstall_daemon.sh` then reinstall succeeded. Reboot
+  survival remains for Anthony to confirm at next login. Review status: native Sol review was
+  invoked but did not return a final findings summary; required Opus review is pending because
+  the local Claude CLI is not logged in. No crawler files were deleted. Section 1 setup was
+  otherwise accurate.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

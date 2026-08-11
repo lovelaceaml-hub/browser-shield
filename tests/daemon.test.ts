@@ -12,6 +12,7 @@ const TMP_DIR = path.join(os.tmpdir(), `bs_daemon_test_${Date.now()}`);
 
 const TEST_HTML_PORT = 8772;
 const TEST_HTML_URL = `http://127.0.0.1:${TEST_HTML_PORT}/index.html`;
+const TEST_OUTPUT_ROOT = path.join(TMP_DIR, "drive");
 
 let daemonProcess: ChildProcess | null = null;
 let htmlServer: http.Server | null = null;
@@ -51,7 +52,7 @@ beforeAll(async () => {
 
   const serverScript = path.resolve(__dirname, "../apps/helper-daemon/server.py");
   daemonProcess = spawn("python3", [serverScript, "--port", String(TEST_PORT)], {
-    env: { ...process.env, MOCK_WHISPER: "1" },
+    env: { ...process.env, MOCK_WHISPER: "1", BROWSER_SHIELD_OUTPUT_ROOT: TEST_OUTPUT_ROOT },
     stdio: "pipe"
   });
 
@@ -110,6 +111,28 @@ describe("Mac Helper Daemon HTTP Server & Security", () => {
       req.on("error", reject);
       req.end();
     });
+  });
+
+  it("rejects hostile web Origins and permits the local dashboard Origin", async () => {
+    const payload = JSON.stringify({
+      title: "Origin policy capture",
+      url: "https://example.com/origin-policy",
+      content: "<p>Origin policy fixture.</p>",
+    });
+    const blocked = await fetch(`${DAEMON_URL}/capture`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+      body: payload,
+    });
+    expect(blocked.status).toBe(403);
+
+    const permitted = await fetch(`${DAEMON_URL}/capture`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:8765" },
+      body: payload,
+    });
+    expect(permitted.status).toBe(200);
+    expect(permitted.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:8765");
   });
 
   it("Restricts GET /open to authorized directories and rejects /etc/passwd with 403 Forbidden", async () => {
@@ -174,15 +197,13 @@ describe("Mac Helper Daemon HTTP Server & Security", () => {
 });
 
 describe("Article Capture & Master Volume Compiler", () => {
-  it("POST /capture generates .md and .docx in target directory", async () => {
-    const captureDir = path.join(TMP_DIR, "captures");
+  it("POST /capture generates .md and .docx under the trusted Drive root", async () => {
     const payload = {
       title: "Empirical sovereignty in macOS browser automation",
       url: "https://example.com/sovereignty",
       domain: "example.com",
       capturedAt: "2026-08-07 20:00:00",
       content_html: "<h2>Abstract</h2><p>This article details web sovereignty principles.</p>",
-      output_dir: captureDir
     };
 
     const res = await client.submitCapture(payload);
@@ -190,6 +211,7 @@ describe("Article Capture & Master Volume Compiler", () => {
     expect(res.title).toBe("Empirical sovereignty in macOS browser automation");
     expect(fs.existsSync(res.md_path)).toBe(true);
     expect(fs.existsSync(res.docx_path)).toBe(true);
+    expect(res.docx_path).toContain(path.join(TEST_OUTPUT_ROOT, "_other"));
 
     const mdContent = fs.readFileSync(res.md_path, "utf-8");
     expect(mdContent).toContain("# Empirical sovereignty");
@@ -200,7 +222,6 @@ describe("Article Capture & Master Volume Compiler", () => {
   });
 
   it("POST /compile compiles multi-article Master Volume handbook .docx", async () => {
-    const compileDir = path.join(TMP_DIR, "compiled");
     const articles = [
       {
         title: "Chapter 1: Principles of Web Sovereignty",
@@ -222,7 +243,6 @@ describe("Article Capture & Master Volume Compiler", () => {
       title: "Master Sovereignty Handbook",
       subtitle: "Compiled Research Edition",
       articles,
-      output_dir: compileDir
     });
 
     expect(res.ok).toBe(true);
@@ -236,11 +256,9 @@ describe("Article Capture & Master Volume Compiler", () => {
 
 describe("Video Transcriber & Web Crawler Queues", () => {
   it("POST /transcribe enqueues job and generates dual transcript files", async () => {
-    const transcriptDir = path.join(TMP_DIR, "transcripts");
     const res = await client.submitTranscribe({
       url: "mock",
       audio_only: true,
-      output_dir: transcriptDir
     });
 
     expect(res.id).toBeDefined();
@@ -271,42 +289,20 @@ describe("Video Transcriber & Web Crawler Queues", () => {
     expect(cleanMdText).not.toContain("Subtitles by Amara.org");
   });
 
-  it("POST /crawl performs authentic HTTP GET link extraction from HTML server fixture", async () => {
-    const res = await client.submitCrawl({
-      url: TEST_HTML_URL,
-      mode: "category",
-      depth: 1
+  it("rejects crawl URLs that target a loopback address", async () => {
+    const response = await fetch(`${DAEMON_URL}/crawl`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: TEST_HTML_URL, mode: "category", depth: 1 }),
     });
-
-    expect(res.id).toBeDefined();
-    expect(res.status).toBe("queued");
-
-    let completedJob;
-    for (let i = 0; i < 30; i++) {
-      completedJob = await client.getJob(res.id);
-      if (completedJob.status === "completed" || completedJob.status === "failed") break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-
-    expect(completedJob!.status).toBe("completed");
-    const links: string[] = completedJob!.result.discovered_links;
-    expect(links.length).toBeGreaterThan(0);
-
-    // Verify real link extraction results
-    expect(links).toContain(`http://127.0.0.1:${TEST_HTML_PORT}/article/1`);
-    expect(links).toContain(`http://127.0.0.1:${TEST_HTML_PORT}/article/2`);
-    expect(links).toContain("https://example.com/external");
-
-    // Verify filtering out non-HTTP links, fragments, javascript
-    expect(links.some((l) => l.includes("mailto:"))).toBe(false);
-    expect(links.some((l) => l.includes("javascript:"))).toBe(false);
-    expect(links.some((l) => l.includes("#section_"))).toBe(false); // No synthetic facade links!
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("non-public address");
   });
 
   it("GET /jobs lists active and completed jobs", async () => {
     const jobsRes = await client.getJobs();
     expect(Array.isArray(jobsRes.jobs)).toBe(true);
-    expect(jobsRes.jobs.length).toBeGreaterThanOrEqual(2);
+    expect(jobsRes.jobs.length).toBeGreaterThanOrEqual(1);
   });
 
   it("GET /documents lists generated documents", async () => {
@@ -325,9 +321,9 @@ describe("Python CLI Scripts Direct Execution", () => {
       encoding: "utf-8"
     });
 
-    expect(output).toContain("CLEANED:this is a test sentence.");
+    expect(output).toContain("CLEANED:you know, this is a test sentence.");
     expect(output).not.toContain("Um");
-    expect(output).not.toContain("you know");
+    expect(output).toContain("you know");
     expect(output).not.toContain("Thank you for watching");
   });
 
@@ -359,15 +355,13 @@ describe("Python CLI Scripts Direct Execution", () => {
 
   it("transcriber_pipeline.py CLI runs mock pipeline and outputs dual docx files", () => {
     const script = path.resolve(__dirname, "../apps/macos-container/scripts/transcriber_pipeline.py");
-    const outDir = path.join(TMP_DIR, "cli_transcripts");
 
-    execSync(`python3 ${script} mock --out ${outDir}`, {
-      env: { ...process.env, MOCK_WHISPER: "1" },
+    execSync(`python3 ${script} mock`, {
+      env: { ...process.env, MOCK_WHISPER: "1", BROWSER_SHIELD_OUTPUT_ROOT: TEST_OUTPUT_ROOT },
       encoding: "utf-8"
     });
 
-    expect(fs.existsSync(outDir)).toBe(true);
-    const files = fs.readdirSync(outDir);
+    const files = fs.readdirSync(path.join(TEST_OUTPUT_ROOT, "_other"));
     expect(files.some((f) => f.endsWith("_timestamped.docx"))).toBe(true);
     expect(files.some((f) => f.endsWith("_clean.docx"))).toBe(true);
     expect(files.some((f) => f.endsWith("_clean.md"))).toBe(true);

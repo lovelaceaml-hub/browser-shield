@@ -10,6 +10,7 @@ import { HelperDaemonClient } from "../packages/daemon/src/client.js";
 const TEST_PORT = 8770;
 const DAEMON_URL = `http://127.0.0.1:${TEST_PORT}`;
 const TMP_DIR = path.join(os.tmpdir(), `bs_m2_stress_${Date.now()}`);
+const TEST_OUTPUT_ROOT = path.join(TMP_DIR, "drive");
 
 let daemonProcess: ChildProcess | null = null;
 let client: HelperDaemonClient;
@@ -81,7 +82,7 @@ beforeAll(async () => {
 
   const serverScript = path.resolve(__dirname, "../apps/helper-daemon/server.py");
   daemonProcess = spawn("python3", [serverScript, "--port", String(TEST_PORT)], {
-    env: { ...process.env, MOCK_WHISPER: "1" },
+    env: { ...process.env, MOCK_WHISPER: "1", BROWSER_SHIELD_OUTPUT_ROOT: TEST_OUTPUT_ROOT },
     stdio: "pipe"
   });
 
@@ -117,14 +118,12 @@ describe("Milestone M2 Empirical Adversarial Suite - Mac Helper Daemon & SDK", (
     });
 
     it("handles concurrent /capture requests targeting the same output directory", async () => {
-      const captureDir = path.join(TMP_DIR, "concurrent_captures");
       const requests = Array.from({ length: 10 }).map((_, idx) =>
         client.submitCapture({
           title: `Concurrent Article ${idx}`,
           url: `https://example.com/item-${idx}`,
           domain: "example.com",
-          content: `<p>Content for item ${idx}</p>`,
-          output_dir: captureDir
+          content: `<p>Content for item ${idx}</p>`
         })
       );
       const results = await Promise.allSettled(requests);
@@ -133,12 +132,10 @@ describe("Milestone M2 Empirical Adversarial Suite - Mac Helper Daemon & SDK", (
     });
 
     it("evaluates server behavior under simultaneous /transcribe job submissions", async () => {
-      const transcriptDir = path.join(TMP_DIR, "concurrent_transcripts");
       const requests = Array.from({ length: 5 }).map((_, idx) =>
         client.submitTranscribe({
           url: `mock_video_${idx}`,
-          audio_only: true,
-          output_dir: transcriptDir
+          audio_only: true
         })
       );
       const results = await Promise.all(requests);
@@ -248,9 +245,9 @@ describe("Milestone M2 Empirical Adversarial Suite - Mac Helper Daemon & SDK", (
   });
 
   describe("4. File Path Security & Nonexistent File Access", () => {
-    it("returns 404 for nonexistent file query on GET /open", async () => {
+    it("returns 404 for a nonexistent trusted file query on GET /open", async () => {
       const res = await rawHttpRequest({
-        path: `/open?file=${encodeURIComponent("/nonexistent/file/path/foo.docx")}`,
+        path: `/open?file=${encodeURIComponent(path.join(TEST_OUTPUT_ROOT, "_other", "missing.docx"))}`,
         headers: { Host: "127.0.0.1" }
       });
       expect(res.statusCode).toBe(404);
@@ -291,23 +288,22 @@ describe("Milestone M2 Empirical Adversarial Suite - Mac Helper Daemon & SDK", (
       expect(JSON.parse(res.body).error).toContain("Missing required parameter: url");
     });
 
-    it("handles non-HTTP/HTTPS URLs in POST /crawl safely", async () => {
-      const res = await client.submitCrawl({
-        url: "javascript:alert(1)",
-        mode: "category",
-        depth: 1
+    it("rejects non-HTTP/HTTPS URLs in POST /crawl", async () => {
+      const res = await rawHttpRequest({
+        path: "/crawl",
+        method: "POST",
+        headers: { "Content-Type": "application/json", Host: "127.0.0.1" },
+        body: JSON.stringify({ url: "javascript:alert(1)", mode: "category", depth: 1 }),
       });
-      expect(res.id).toBeDefined();
-      expect(res.status).toBe("queued");
+      expect(res.statusCode).toBe(400);
+      expect(JSON.parse(res.body).error).toContain("URL must use http or https");
     });
 
     it("sanitizes extreme filenames in POST /capture", async () => {
-      const captureDir = path.join(TMP_DIR, "sanitization_test");
       const res = await client.submitCapture({
         title: "../../../../../etc/malicious_title",
         url: "https://example.com/test",
-        content: "test",
-        output_dir: captureDir
+        content: "test"
       });
       expect(res.ok).toBe(true);
       expect(res.md_path).not.toContain("/etc/malicious_title");

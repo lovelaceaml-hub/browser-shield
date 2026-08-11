@@ -14,13 +14,17 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 import docx
+import requests
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 
 script_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(script_dir))
+helper_daemon_dir = Path(__file__).resolve().parents[2] / "helper-daemon"
+sys.path.insert(0, str(helper_daemon_dir))
 import cleaner
+import paths
 
 def sanitize_filename(name: str) -> str:
     """Sanitize title for use as a filesystem filename."""
@@ -88,18 +92,19 @@ def download_audio_yt_dlp(url: str, tmp_dir: str) -> Dict[str, Any]:
             print(f"Direct yt-dlp download failed ({err}), attempting embedded video extraction...", file=sys.stderr)
             embedded_url = None
             try:
-                import urllib.request
-                import ssl
-                ctx = ssl._create_unverified_context()
-                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'})
-                with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
-                    html = resp.read().decode('utf-8', errors='ignore')
-                    yt_match = re.search(r'(https?://(?:www\.)?youtube\.com/(?:watch\?v=|embed/)[A-Za-z0-9_-]+)', html)
-                    m3u8_match = re.search(r'(https?://[^\s"\'<>]+\.(?:m3u8|m4a|mp4)[^\s"\'<>]*)', html)
-                    if yt_match:
-                        embedded_url = yt_match.group(1)
-                    elif m3u8_match:
-                        embedded_url = m3u8_match.group(1)
+                response = requests.get(
+                    url,
+                    headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'},
+                    timeout=10,
+                )
+                response.raise_for_status()
+                html = response.content.decode('utf-8', errors='ignore')
+                yt_match = re.search(r'(https?://(?:www\.)?youtube\.com/(?:watch\?v=|embed/)[A-Za-z0-9_-]+)', html)
+                m3u8_match = re.search(r'(https?://[^\s"\'<>]+\.(?:m3u8|m4a|mp4)[^\s"\'<>]*)', html)
+                if yt_match:
+                    embedded_url = yt_match.group(1)
+                elif m3u8_match:
+                    embedded_url = m3u8_match.group(1)
             except Exception as e_parse:
                 print(f"Embedded URL extraction failed: {e_parse}", file=sys.stderr)
 
@@ -317,18 +322,8 @@ def run_transcription_pipeline(
     url: str,
     audio_only: bool = True,
     language: Optional[str] = None,
-    output_dir: Optional[str] = None
 ) -> Dict[str, Any]:
     """Execute complete download, transcription, cleaning, and dual docx/md generation pipeline."""
-    if not output_dir:
-        drive_root = os.path.expanduser("~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Anthony Mac Storage/Browser Shield")
-        if os.path.exists(os.path.dirname(drive_root)):
-            output_dir = os.path.join(drive_root, "Video Transcripts")
-        else:
-            output_dir = os.path.expanduser("~/Documents/Video Transcripts")
-    
-    os.makedirs(output_dir, exist_ok=True)
-    
     with tempfile.TemporaryDirectory() as tmp_dir:
         meta = download_audio_yt_dlp(url, tmp_dir)
         raw_segments = transcribe_audio(meta["audio_file"], language=language)
@@ -336,13 +331,21 @@ def run_transcription_pipeline(
         clean_paras = cleaner.merge_into_paragraphs(cleaned_segs)
         
         safe_title = sanitize_filename(meta["title"])
-        ts_docx_path = os.path.join(output_dir, f"{safe_title}_timestamped.docx")
-        cl_docx_path = os.path.join(output_dir, f"{safe_title}_clean.docx")
-        cl_md_path = os.path.join(output_dir, f"{safe_title}_clean.md")
-        
-        generate_timestamped_docx(meta, raw_segments, ts_docx_path)
-        generate_clean_docx(meta, clean_paras, cl_docx_path)
-        generate_clean_md(meta, clean_paras, cl_md_path)
+        ts_docx_path = paths.write_via_temp(
+            "_other",
+            f"{safe_title}_timestamped.docx",
+            lambda temporary: generate_timestamped_docx(meta, raw_segments, str(temporary)),
+        )
+        cl_docx_path = paths.write_via_temp(
+            "_other",
+            f"{safe_title}_clean.docx",
+            lambda temporary: generate_clean_docx(meta, clean_paras, str(temporary)),
+        )
+        cl_md_path = paths.write_via_temp(
+            "_other",
+            f"{safe_title}_clean.md",
+            lambda temporary: generate_clean_md(meta, clean_paras, str(temporary)),
+        )
         
         return {
             "ok": True,
@@ -350,9 +353,9 @@ def run_transcription_pipeline(
             "url": meta["url"],
             "uploader": meta["uploader"],
             "duration": meta["duration"],
-            "timestamped_docx": ts_docx_path,
-            "clean_docx": cl_docx_path,
-            "clean_md": cl_md_path,
+            "timestamped_docx": str(ts_docx_path),
+            "clean_docx": str(cl_docx_path),
+            "clean_md": str(cl_md_path),
             "segments_count": len(raw_segments)
         }
 
@@ -361,7 +364,6 @@ if __name__ == "__main__":
     parser.add_argument("url", help="URL of video to transcribe")
     parser.add_argument("--audio-only", action="store_true", default=True, help="Download audio only")
     parser.add_argument("--language", default=None, help="Language code override (e.g., en, ko)")
-    parser.add_argument("--out", default=None, help="Output directory path")
     
     args = parser.parse_args()
     try:
@@ -369,7 +371,6 @@ if __name__ == "__main__":
             url=args.url,
             audio_only=args.audio_only,
             language=args.language,
-            output_dir=args.out
         )
         print(f"SUCCESS: {res['title']}")
         print(f"Timestamped docx: {res['timestamped_docx']}")

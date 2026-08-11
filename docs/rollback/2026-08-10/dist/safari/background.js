@@ -1,0 +1,1 @@
+(function(){"use strict";chrome.runtime.onInstalled.addListener(()=>{console.log("[Browser Shield] Extension installed and background worker active.")}),chrome.runtime.onMessage.addListener((e,r,n)=>(e&&e.type==="PING"&&n({ok:!0}),!0))})();

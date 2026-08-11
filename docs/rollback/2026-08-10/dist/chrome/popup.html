@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser Shield</title>
+  <script type="module" crossorigin src="/popup.js"></script>
+  <link rel="modulepreload" crossorigin href="/storage.js">
+  <link rel="stylesheet" crossorigin href="/popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="logo">
+        <svg class="shield-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <span class="brand-title">Browser Shield</span>
+      </div>
+      <div class="status-badge" id="statusBadge">Active</div>
+    </header>
+
+    <!-- Master Switch -->
+    <div class="card domain-card">
+      <div class="domain-info">
+        <span class="domain-label">Current Site</span>
+        <span class="domain-name" id="currentDomain">example.com</span>
+      </div>
+      <label class="toggle-switch">
+        <input type="checkbox" id="masterToggle" checked>
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <!-- Quick Action Tools -->
+    <div class="actions-group">
+      <button id="crawlSiteBtn" class="btn btn-action">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+          <path d="M2 12h20"/>
+        </svg>
+        Crawl Site / Category
+      </button>
+
+      <button id="captureArticleBtn" class="btn btn-action">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="16" y1="13" x2="8" y2="13"/>
+          <line x1="16" y1="17" x2="8" y2="17"/>
+        </svg>
+        Capture Article to Word
+      </button>
+
+      <button id="transcribeVideoBtn" class="btn btn-action">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="23 7 16 12 23 17 23 7"/>
+          <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+        </svg>
+        Transcribe Video to Word
+      </button>
+
+      <button id="inspectElementBtn" class="btn btn-action">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="16"/>
+          <line x1="8" y1="12" x2="16" y2="12"/>
+        </svg>
+        Hide Element on Page
+      </button>
+    </div>
+
+    <!-- Quick Toggles -->
+    <div class="card toggles-card">
+      <div class="card-title">Active Protections</div>
+      
+      <label class="feature-row">
+        <span class="feature-name">Restore Text Selection</span>
+        <input type="checkbox" id="toggleSelection" checked class="feature-check">
+      </label>
+
+      <label class="feature-row">
+        <span class="feature-name">Protect Context Menus</span>
+        <input type="checkbox" id="toggleContextMenu" checked class="feature-check">
+      </label>
+
+      <label class="feature-row">
+        <span class="feature-name">Stop Video Autoplay</span>
+        <input type="checkbox" id="toggleAutoplay" checked class="feature-check">
+      </label>
+
+      <label class="feature-row">
+        <span class="feature-name">Clean Link Tracking</span>
+        <input type="checkbox" id="toggleTracking" checked class="feature-check">
+      </label>
+
+      <label class="feature-row">
+        <span class="feature-name">Protect Cmd-Click Links</span>
+        <input type="checkbox" id="toggleModifierLinks" checked class="feature-check">
+      </label>
+
+      <label class="feature-row">
+        <span class="feature-name">Media Suite & Speed Hotkeys</span>
+        <input type="checkbox" id="toggleMediaSuite" checked class="feature-check">
+      </label>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <button id="openOptionsBtn" class="btn btn-secondary">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        Options & Settings
+      </button>
+    </footer>
+  </div>
+
+</body>
+</html>

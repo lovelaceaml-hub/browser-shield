@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser Shield Options</title>
+  <script type="module" crossorigin src="/options.js"></script>
+  <link rel="modulepreload" crossorigin href="/storage.js">
+  <link rel="stylesheet" crossorigin href="/options.css">
+</head>
+<body>
+  <div class="options-layout">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <svg class="shield-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <span>Browser Shield</span>
+      </div>
+      <nav class="nav-menu">
+        <a href="#global" class="nav-item active">Global Settings</a>
+        <a href="#rules" class="nav-item">Domain Rules</a>
+        <a href="#crawler" class="nav-item">Crawler Queue Manager</a>
+        <a href="#transcriber" class="nav-item">Transcriber Queue Manager</a>
+        <a href="#adapters" class="nav-item">Site Adapters Editor</a>
+        <a href="#code" class="nav-item">Custom Code (CSS/JS)</a>
+        <a href="#redirects" class="nav-item">Pattern Redirects</a>
+        <a href="#backup" class="nav-item">Import / Export</a>
+      </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="content">
+      <!-- Global Settings Section -->
+      <section id="global" class="section">
+        <h1 class="section-title">Global Feature Settings</h1>
+        <p class="section-subtitle">These default protections apply to all websites unless overridden by a domain rule.</p>
+        
+        <div class="card settings-list">
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Restore Text Selection & Copy</span>
+              <span class="setting-desc">Neutralize scripts that prevent copying, selecting text, or context menus.</span>
+            </div>
+            <input type="checkbox" id="globalSelection" checked>
+          </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Protect Right-Click Context Menus</span>
+              <span class="setting-desc">Ensure right-clicking on elements always brings up native browser menus.</span>
+            </div>
+            <input type="checkbox" id="globalContextMenu" checked>
+          </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Stop Video & Audio Autoplay</span>
+              <span class="setting-desc">Prevent HTML5 media elements from auto-playing before user interaction.</span>
+            </div>
+            <input type="checkbox" id="globalAutoplay" checked>
+          </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Strip Link Tracking Parameters</span>
+              <span class="setting-desc">Clean utm_*, fbclid, and tracking parameters on link click & navigation.</span>
+            </div>
+            <input type="checkbox" id="globalTracking" checked>
+          </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Protect Cmd / Middle-Click Links</span>
+              <span class="setting-desc">Prevent SPA routers from overriding background tab link opening.</span>
+            </div>
+            <input type="checkbox" id="globalModifierLinks" checked>
+          </label>
+
+          <label class="setting-item">
+            <div class="setting-info">
+              <span class="setting-title">Media Suite & Hotkeys</span>
+              <span class="setting-desc">Hover native controls toggle button + [ / ] playback speed hotkeys.</span>
+            </div>
+            <input type="checkbox" id="globalMediaSuite" checked>
+          </label>
+        </div>
+      </section>
+
+      <!-- Domain Rules Section -->
+      <section id="rules" class="section">
+        <h1 class="section-title">Domain Rules & Exceptions</h1>
+        <p class="section-subtitle">Manage site-specific configurations and pauses.</p>
+        
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="newDomainInput" placeholder="Enter domain (e.g. docs.google.com or *.github.com)">
+            <button id="addDomainBtn" class="btn btn-primary">Add Exception</button>
+          </div>
+
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Domain</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Crawler Queue Manager Section -->
+      <section id="crawler" class="section">
+        <h1 class="section-title">Crawler Queue Manager</h1>
+        <p class="section-subtitle">Manage web crawling jobs, multi-tab scans, and compiled master volumes.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="crawlUrlInput" placeholder="Enter URL to crawl (e.g. https://example.com/news)">
+            <select id="crawlModeSelect" class="select-input">
+              <option value="category">Category Crawler</option>
+              <option value="links">Multi-Tab / Link Scanner</option>
+              <option value="domain">Background Domain Archiver</option>
+            </select>
+            <input type="number" id="crawlDepthInput" value="2" min="1" max="5" style="width: 70px;" class="select-input">
+            <button id="startCrawlBtn" class="btn btn-primary">Launch Crawl</button>
+          </div>
+
+          <div style="margin-top: 15px;">
+            <button id="compileHandbookBtn" class="btn btn-secondary">Compile Selected into Master Handbook (.docx)</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Job ID / Target</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Discovered Links</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="crawlerTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          <!-- Automatic Site Watcher -->
+          <div style="margin-top: 25px; padding-top: 15px; border-top: 1px solid var(--border-color, #374151);">
+            <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 6px; color: var(--text-primary);">Automatic Site Watcher (Auto-Sync)</h3>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Periodically re-checks target sites for new articles or videos and saves them to Google Drive.</p>
+
+            <div class="add-rule-form">
+              <input type="text" id="monitorUrlInput" placeholder="URL to Watch (e.g. https://watvmedia.org/en/media/list)" style="flex: 2; min-width: 260px;">
+              <input type="text" id="monitorTitleInput" placeholder="Site Label (e.g. WATV Media List)" style="flex: 1; min-width: 150px;">
+              <select id="monitorIntervalSelect" class="select-input" style="flex: 1; min-width: 140px;">
+                <option value="6">Search Every 6h</option>
+                <option value="12">Search Every 12h</option>
+                <option value="24" selected>Search Daily (24h)</option>
+                <option value="168">Search Weekly (7d)</option>
+              </select>
+              <button id="addMonitorBtn" class="btn btn-primary">Watch Site for Updates</button>
+            </div>
+
+            <table class="rules-table" style="margin-top: 15px;">
+              <thead>
+                <tr>
+                  <th>Monitored Target</th>
+                  <th>Sync Schedule</th>
+                  <th>Last Checked</th>
+                  <th>Discovered Links</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="monitorsTableBody">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Transcriber Queue Manager Section -->
+      <section id="transcriber" class="section">
+        <h1 class="section-title">Transcriber Queue Manager</h1>
+        <p class="section-subtitle">Manage video transcription jobs and local Whisper processing.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="transcribeUrlInput" placeholder="Enter Video URL (e.g. YouTube, Vimeo, LMS video link)">
+            <button id="startTranscribeBtn" class="btn btn-primary">Start Transcription</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Video Title / URL</th>
+                <th>Status</th>
+                <th>Progress</th>
+                <th>Outputs</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="transcriberTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Site Adapters Editor Section -->
+      <section id="adapters" class="section">
+        <h1 class="section-title">Site Adapters Editor</h1>
+        <p class="section-subtitle">Configure domain-specific cleanups, popup bypasses, and article selectors.</p>
+
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="adapterDomainInput" placeholder="Domain Pattern (e.g. *.medium.com)">
+            <input type="text" id="adapterSelectorInput" placeholder="Article Selector (e.g. article, .main-content)">
+            <button id="addAdapterBtn" class="btn btn-primary">Add Adapter</button>
+          </div>
+
+          <table class="rules-table" style="margin-top: 15px;">
+            <thead>
+              <tr>
+                <th>Domain Pattern</th>
+                <th>Article Selector</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="adaptersTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Custom Code Section -->
+      <section id="code" class="section">
+        <h1 class="section-title">Custom CSS & JavaScript Snippets</h1>
+        <p class="section-subtitle">Inject domain-scoped styles and scripts.</p>
+        
+        <div class="card code-card">
+          <div class="form-group">
+            <label class="input-label">Select Target Domain</label>
+            <select id="codeDomainSelect" class="select-input">
+              <option value="">-- Choose Domain --</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="input-label">Custom CSS (Injected at document_start)</label>
+            <textarea id="customCssInput" placeholder="e.g. body { background-color: #121212 !important; }" class="code-textarea"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="input-label">Custom JavaScript Snippet</label>
+            <textarea id="customJsInput" placeholder="e.g. console.log('Custom snippet running on ' + window.location.hostname);" class="code-textarea"></textarea>
+          </div>
+
+          <button id="saveCodeBtn" class="btn btn-primary">Save Custom Code</button>
+        </div>
+      </section>
+
+      <!-- Pattern Redirects Section -->
+      <section id="redirects" class="section">
+        <h1 class="section-title">Pattern Redirect Rules</h1>
+        <p class="section-subtitle">Automatically redirect URLs matching domain patterns.</p>
+        
+        <div class="card">
+          <div class="add-rule-form">
+            <input type="text" id="redirectPatternInput" placeholder="Match Pattern (e.g. reddit.com)">
+            <input type="text" id="redirectTargetInput" placeholder="Target Pattern (e.g. old.reddit.com)">
+            <button id="addRedirectBtn" class="btn btn-primary">Add Redirect</button>
+          </div>
+
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Pattern</th>
+                <th>Target</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="redirectsTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Backup Section -->
+      <section id="backup" class="section">
+        <h1 class="section-title">Import & Export Backup</h1>
+        <p class="section-subtitle">Save your Browser Shield settings to a JSON file or restore a backup.</p>
+
+        <div class="card backup-card">
+          <button id="exportJsonBtn" class="btn btn-primary">Export Settings JSON</button>
+          <div class="file-import-wrapper">
+            <input type="file" id="importJsonInput" accept=".json" class="file-input">
+            <button id="triggerImportBtn" class="btn btn-secondary">Import Settings JSON</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+</body>
+</html>

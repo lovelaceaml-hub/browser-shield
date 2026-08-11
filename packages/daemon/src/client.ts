@@ -14,7 +14,6 @@ export interface TranscribePayload {
   url: string;
   audio_only?: boolean;
   language?: string;
-  output_dir?: string;
 }
 
 export interface CrawlPayload {
@@ -31,7 +30,6 @@ export interface CapturePayload {
   content?: string;
   content_html?: string;
   capturedAt?: string;
-  output_dir?: string;
 }
 
 export interface CompilePayload {
@@ -39,7 +37,6 @@ export interface CompilePayload {
   articles_json?: any;
   title?: string;
   subtitle?: string;
-  output_dir?: string;
 }
 
 export interface DaemonJob {

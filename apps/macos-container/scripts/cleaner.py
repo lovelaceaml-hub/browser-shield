@@ -19,7 +19,7 @@ HALLUCINATION_PATTERNS = [
     r"(?i)\bthanks\s+for\s+listening[\s.!?]*",
 ]
 
-FILLER_REGEX = re.compile(r"\b(um|uh|er|ah|hmm|you know)\b[\s,]*", re.IGNORECASE)
+FILLER_REGEX = re.compile(r"\b(um|uh|er|ah|hmm)\b[\s,]*", re.IGNORECASE)
 
 def remove_hallucinations(text: str) -> str:
     """Strip known Whisper hallucination strings and subtitle watermarks."""
@@ -30,7 +30,7 @@ def remove_hallucinations(text: str) -> str:
     return text.strip()
 
 def remove_fillers(text: str) -> str:
-    """Remove filler words like 'um', 'uh', 'er', 'ah', 'hmm' from text."""
+    """Remove standalone vocal filler words while preserving meaningful phrases."""
     if not text:
         return ""
     cleaned = FILLER_REGEX.sub("", text)

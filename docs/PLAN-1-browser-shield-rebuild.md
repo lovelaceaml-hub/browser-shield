@@ -381,6 +381,12 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   key versus Drive-slug regression was found by Terra and fixed before any live refresh; all 19
   focused tests passed.
 
+- 2026-08-11 · Emergency archive long-title correction · Codex/Luna implementation with Terra
+  review: capped only Word's hidden core metadata title at 240 characters while retaining the
+  full visible title and article content. This resolves the three protected Watv Truth files
+  whose source titles exceeded Word's 255-character metadata constraint; all 20 focused tests
+  passed.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

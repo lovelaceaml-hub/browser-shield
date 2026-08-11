@@ -54,6 +54,7 @@ DEFAULT_TIMEOUT = (10.0, 45.0)
 DEFAULT_RETRIES = 3
 DEFAULT_MIN_HOST_DELAY = 2.0
 DEFAULT_JITTER = 0.35
+DOCX_CORE_TITLE_LIMIT = 240
 RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 NON_HTML_SUFFIXES = frozenset(
     {
@@ -1047,7 +1048,10 @@ def _write_docx(article: Article, temporary: Path) -> None:
 
     document = Document()
     title = normalize_title(article.title, fallback="Untitled Article")
-    document.core_properties.title = title
+    # Word's core-properties title field has a 255-character limit. Keep the
+    # complete title in the visible Heading 1 below, but bound metadata so
+    # long Watv titles cannot make python-docx reject the document.
+    document.core_properties.title = title[:DOCX_CORE_TITLE_LIMIT]
     document.add_heading(title, level=1)
 
     metadata = document.add_paragraph()

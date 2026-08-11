@@ -122,6 +122,31 @@ class EmergencyArchiveTests(unittest.TestCase):
             for boilerplate in ("Articles Included", "Table of Contents", "Executive Summary", "Compiled On"):
                 self.assertNotIn(boilerplate, joined)
 
+    def test_long_title_uses_bounded_core_metadata_and_full_visible_heading(self):
+        from docx import Document
+
+        title = ("Watv Teaching " + ("Meaning and Practice " * 20)).strip()
+        self.assertGreater(len(title), 255)
+        article = ARCHIVE.Article(
+            title,
+            "https://watv.org/bible_word/long-title",
+            "watv.org",
+            "2026-08-11T00:00:00+00:00",
+            f"<h1>{title}</h1><p>Long-title body text.</p>",
+            f"{title}\nLong-title body text.",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "long-title.docx"
+            ARCHIVE._write_docx(article, target)
+            document = Document(target)
+            paragraphs = [paragraph.text for paragraph in document.paragraphs]
+            joined = "\n".join(paragraphs)
+            self.assertEqual(document.core_properties.title, title[: ARCHIVE.DOCX_CORE_TITLE_LIMIT])
+            self.assertEqual(paragraphs[0], title)
+            self.assertIn("Long-title body text.", joined)
+            for boilerplate in ("Articles Included", "Table of Contents", "Executive Summary", "Compiled On"):
+                self.assertNotIn(boilerplate, joined)
+
     def test_output_frontmatter_and_filename_use_normalized_title(self):
         article = ARCHIVE.Article(
             "<span class=\"mw-page-title-main\">Worship</span>",

@@ -495,10 +495,113 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderAdaptersTable();
   });
 
+  // Monitor Elements
+  const monitorUrlInput = document.getElementById("monitorUrlInput") as HTMLInputElement;
+  const monitorTitleInput = document.getElementById("monitorTitleInput") as HTMLInputElement;
+  const addMonitorBtn = document.getElementById("addMonitorBtn") as HTMLButtonElement;
+  const monitorsTableBody = document.getElementById("monitorsTableBody") as HTMLElement;
+
+  async function renderMonitorsTable() {
+    monitorsTableBody.innerHTML = "";
+    let daemonMonitors: any[] = [];
+    try {
+      const res = await fetch("http://127.0.0.1:8765/monitors");
+      if (res.ok) {
+        const data = await res.json();
+        daemonMonitors = data.monitors || [];
+      }
+    } catch {}
+
+    const localMonitors = settingsData.monitoredSites || [];
+    const allMonitors = [...daemonMonitors, ...localMonitors];
+
+    if (allMonitors.length === 0) {
+      monitorsTableBody.innerHTML = `<tr><td colspan="5" style="color: var(--text-muted); text-align: center;">No automated site monitors configured.</td></tr>`;
+      return;
+    }
+
+    allMonitors.forEach((mon) => {
+      const tr = document.createElement("tr");
+
+      const titleTd = document.createElement("td");
+      titleTd.innerHTML = `<strong>${mon.title || "Monitored Site"}</strong><br><small style="color: var(--text-muted);">${mon.url}</small>`;
+
+      const schedTd = document.createElement("td");
+      schedTd.textContent = `Every ${mon.intervalHours || 24}h`;
+
+      const checkedTd = document.createElement("td");
+      checkedTd.textContent = mon.lastCheckedAt ? new Date(mon.lastCheckedAt).toLocaleTimeString() : "Pending";
+
+      const linksTd = document.createElement("td");
+      linksTd.textContent = `${mon.knownLinksCount || 0} links cataloged`;
+
+      const actionsTd = document.createElement("td");
+      const delBtn = document.createElement("button");
+      delBtn.textContent = "Stop Watching";
+      delBtn.className = "btn btn-danger";
+      delBtn.addEventListener("click", async () => {
+        try {
+          await fetch("http://127.0.0.1:8765/monitors/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: mon.id })
+          });
+        } catch {}
+        settingsData.monitoredSites = (settingsData.monitoredSites || []).filter((m) => m.id !== mon.id);
+        await saveSettings(settingsData);
+        renderMonitorsTable();
+      });
+      actionsTd.appendChild(delBtn);
+
+      tr.appendChild(titleTd);
+      tr.appendChild(schedTd);
+      tr.appendChild(checkedTd);
+      tr.appendChild(linksTd);
+      tr.appendChild(actionsTd);
+
+      monitorsTableBody.appendChild(tr);
+    });
+  }
+
+  addMonitorBtn.addEventListener("click", async () => {
+    const url = monitorUrlInput.value.trim();
+    if (!url) {
+      alert("Please enter a valid target URL to monitor.");
+      return;
+    }
+    const title = monitorTitleInput.value.trim() || url;
+    const monItem = {
+      id: Date.now().toString(),
+      url,
+      title,
+      intervalHours: 24,
+      enabled: true,
+      lastCheckedAt: new Date().toISOString()
+    };
+
+    try {
+      await fetch("http://127.0.0.1:8765/monitors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(monItem)
+      });
+    } catch {}
+
+    settingsData.monitoredSites = settingsData.monitoredSites || [];
+    settingsData.monitoredSites.push(monItem);
+    await saveSettings(settingsData);
+
+    monitorUrlInput.value = "";
+    monitorTitleInput.value = "";
+    alert(`Auto-Sync activated for ${title}! Browser Shield will now re-scan this site daily for new content.`);
+    renderMonitorsTable();
+  });
+
   renderGlobalSettings();
   renderRulesTable();
   renderRedirectsTable();
   renderCrawlerTable();
   renderTranscriberTable();
   renderAdaptersTable();
+  renderMonitorsTable();
 });

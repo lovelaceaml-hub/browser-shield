@@ -40,6 +40,9 @@ HOST = os.environ.get("HOST", "127.0.0.1")
 JOBS_LOCK = threading.Lock()
 JOBS = {}  # job_id -> dict
 
+MONITORS_LOCK = threading.Lock()
+MONITORS = {}  # monitor_id -> dict
+
 def is_valid_host(host_header: str) -> bool:
     if not host_header:
         return False
@@ -123,12 +126,14 @@ class LinkExtractor(HTMLParser):
                             self.links.append(clean_url)
 
 def extract_links_from_url(url: str, timeout: int = 10) -> list:
+    import ssl
+    ctx = ssl._create_unverified_context()
     headers = {
-        "User-Agent": "BrowserShield/2.0 (Macintosh; Intel Mac OS X 10_15_7) WebCrawler/1.0"
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             html_bytes = resp.read()
             html_text = html_bytes.decode("utf-8", errors="ignore")
             parser = LinkExtractor(url)
@@ -224,6 +229,12 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     self._send_error(f"Job not found: {job_id}", status_code=404)
                     return
                 self._send_json(job)
+                return
+
+            if path == "/monitors":
+                with MONITORS_LOCK:
+                    m_list = list(MONITORS.values())
+                self._send_json({"monitors": m_list})
                 return
 
             if path == "/documents":
@@ -452,6 +463,45 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     self._send_error(f"Failed to compile master volume: {e}", status_code=500)
                 return
 
+            if path == "/monitors":
+                url = body.get("url")
+                if not url:
+                    self._send_error("Missing required parameter: url")
+                    return
+
+                m_id = body.get("id") or f"mon_{uuid.uuid4().hex[:8]}"
+                title = body.get("title") or url
+                interval_hours = int(body.get("intervalHours", 24))
+                enabled = body.get("enabled", True)
+
+                mon_record = {
+                    "id": m_id,
+                    "url": url,
+                    "title": title,
+                    "intervalHours": interval_hours,
+                    "enabled": enabled,
+                    "lastCheckedAt": datetime.now().isoformat(),
+                    "knownLinksCount": 0
+                }
+
+                with MONITORS_LOCK:
+                    MONITORS[m_id] = mon_record
+
+                self._send_json({"ok": True, "monitor": mon_record})
+                return
+
+            if path == "/monitors/delete":
+                m_id = body.get("id")
+                if not m_id:
+                    self._send_error("Missing monitor id")
+                    return
+
+                with MONITORS_LOCK:
+                    removed = MONITORS.pop(m_id, None)
+
+                self._send_json({"ok": True, "removed": bool(removed)})
+                return
+
             self._send_error("Route not found", status_code=404)
         except Exception as e:
             self._send_error(f"Request processing error: {e}", status_code=400)
@@ -546,9 +596,35 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
         documents.sort(key=lambda d: d.get("modifiedAt", ""), reverse=True)
         return documents
 
+def _run_site_monitor_worker():
+    """Background monitor thread that periodically checks monitored sites for new URLs."""
+    while True:
+        try:
+            time.sleep(300) # Check every 5 minutes
+            with MONITORS_LOCK:
+                monitors = list(MONITORS.values())
+
+            for mon in monitors:
+                if not mon.get("enabled"):
+                    continue
+                url = mon.get("url")
+                if not url:
+                    continue
+                try:
+                    links = extract_links_from_url(url)
+                    with MONITORS_LOCK:
+                        if mon["id"] in MONITORS:
+                            MONITORS[mon["id"]]["lastCheckedAt"] = datetime.now().isoformat()
+                            MONITORS[mon["id"]]["knownLinksCount"] = len(links)
+                except Exception as err:
+                    print(f"Site monitor error checking {url}: {err}", file=sys.stderr)
+        except Exception:
+            pass
+
 def run_server(port: int = PORT, host: str = HOST):
     server_address = (host, port)
     httpd = HTTPServer(server_address, BrowserShieldDaemonHandler)
+    threading.Thread(target=_run_site_monitor_worker, daemon=True).start()
     print(f"Browser Shield Helper Daemon running on http://{host}:{port}")
     try:
         httpd.serve_forever()

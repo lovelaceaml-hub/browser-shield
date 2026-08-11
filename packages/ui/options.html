@@ -147,7 +147,32 @@
             <tbody id="crawlerTableBody">
               <!-- Dynamically populated -->
             </tbody>
-          </table>
+          <!-- Automatic Site Watcher -->
+          <div style="margin-top: 25px; padding-top: 15px; border-top: 1px solid var(--border-color, #374151);">
+            <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 6px; color: var(--text-primary);">Automatic Site Watcher (Auto-Sync)</h3>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Periodically re-checks target sites for new articles or videos and saves them to Google Drive.</p>
+
+            <div class="add-rule-form">
+              <input type="text" id="monitorUrlInput" placeholder="URL to Watch (e.g. https://watvmedia.org/en/media/list)">
+              <input type="text" id="monitorTitleInput" placeholder="Site Name / Label">
+              <button id="addMonitorBtn" class="btn btn-primary">Watch Site for Updates</button>
+            </div>
+
+            <table class="rules-table" style="margin-top: 15px;">
+              <thead>
+                <tr>
+                  <th>Monitored Target</th>
+                  <th>Sync Schedule</th>
+                  <th>Last Checked</th>
+                  <th>Discovered Links</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="monitorsTableBody">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 

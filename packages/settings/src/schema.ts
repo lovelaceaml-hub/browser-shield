@@ -87,6 +87,16 @@ export interface SiteAdapterConfig {
   };
 }
 
+export interface MonitoredSiteConfig {
+  id: string;
+  url: string;
+  title: string;
+  intervalHours: number;
+  lastCheckedAt?: string;
+  newItemsFound?: number;
+  enabled: boolean;
+}
+
 export interface StorageSchema {
   schemaVersion: number;
   globalSettings: FeatureSettings;
@@ -96,6 +106,7 @@ export interface StorageSchema {
   crawlJobs: CrawlJobConfig[];
   transcriptionJobs: TranscriptionJobConfig[];
   siteAdapters: SiteAdapterConfig[];
+  monitoredSites: MonitoredSiteConfig[];
 }
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
@@ -146,6 +157,7 @@ export const DEFAULT_STORAGE_DATA: StorageSchema = {
   redirectRules: [],
   crawlJobs: [],
   transcriptionJobs: [],
-  siteAdapters: []
+  siteAdapters: [],
+  monitoredSites: []
 };
 

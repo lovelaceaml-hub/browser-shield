@@ -79,8 +79,37 @@ def download_audio_yt_dlp(url: str, tmp_dir: str) -> Dict[str, Any]:
         'no_warnings': True,
     }
     
+    target_url = url
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
+        try:
+            info = ydl.extract_info(target_url, download=True)
+        except Exception as err:
+            # Fallback: extract embedded YouTube or m3u8/mp4 URLs from html
+            print(f"Direct yt-dlp download failed ({err}), attempting embedded video extraction...", file=sys.stderr)
+            embedded_url = None
+            try:
+                import urllib.request
+                import ssl
+                ctx = ssl._create_unverified_context()
+                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'})
+                with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+                    html = resp.read().decode('utf-8', errors='ignore')
+                    yt_match = re.search(r'(https?://(?:www\.)?youtube\.com/(?:watch\?v=|embed/)[A-Za-z0-9_-]+)', html)
+                    m3u8_match = re.search(r'(https?://[^\s"\'<>]+\.(?:m3u8|m4a|mp4)[^\s"\'<>]*)', html)
+                    if yt_match:
+                        embedded_url = yt_match.group(1)
+                    elif m3u8_match:
+                        embedded_url = m3u8_match.group(1)
+            except Exception as e_parse:
+                print(f"Embedded URL extraction failed: {e_parse}", file=sys.stderr)
+
+            if embedded_url:
+                print(f"Found embedded stream URL: {embedded_url}", file=sys.stderr)
+                target_url = embedded_url
+                info = ydl.extract_info(target_url, download=True)
+            else:
+                raise err
+
         title = info.get('title', 'Untitled Video')
         uploader = info.get('uploader', info.get('channel', 'Unknown Author'))
         duration = info.get('duration') or 0

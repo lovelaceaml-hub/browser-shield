@@ -8,18 +8,18 @@ import re
 from typing import List, Dict, Any, Optional
 
 HALLUCINATION_PATTERNS = [
-    r"(?i)^\s*thank\s+you\s+for\s+watching[\s.!?]*$",
-    r"(?i)^\s*thanks\s+for\s+watching[\s.!?]*$",
-    r"(?i)^\s*subtitles\s+by\b[^\n]*?$",
-    r"(?i)^\s*amara\.org\b[^\n]*?$",
-    r"(?i)^\s*subscribe\s+to\s+my\s+channel[\s.!?]*$",
-    r"(?i)^\s*like\s+and\s+subscribe[\s.!?]*$",
-    r"(?i)^\s*please\s+subscribe[\s.!?]*$",
-    r"(?i)^\s*see\s+you\s+in\s+the\s+next\s+video[\s.!?]*$",
-    r"(?i)^\s*thanks\s+for\s+listening[\s.!?]*$",
+    r"(?i)\bthank\s+you\s+for\s+watching[\s.!?]*",
+    r"(?i)\bthanks\s+for\s+watching[\s.!?]*",
+    r"(?i)\bsubtitles\s+by\b[^\n]*?",
+    r"(?i)\bamara\.org\b[^\n]*?",
+    r"(?i)\bsubscribe\s+to\s+my\s+channel[\s.!?]*",
+    r"(?i)\blike\s+and\s+subscribe[\s.!?]*",
+    r"(?i)\bplease\s+subscribe[\s.!?]*",
+    r"(?i)\bsee\s+you\s+in\s+the\s+next\s+video[\s.!?]*",
+    r"(?i)\bthanks\s+for\s+listening[\s.!?]*",
 ]
 
-FILLER_REGEX = re.compile(r"\b(um|uh|er|ah|hmm)\b[\s,]*", re.IGNORECASE)
+FILLER_REGEX = re.compile(r"\b(um|uh|er|ah|hmm|you know)\b[\s,]*", re.IGNORECASE)
 
 def remove_hallucinations(text: str) -> str:
     """Strip known Whisper hallucination strings and subtitle watermarks."""

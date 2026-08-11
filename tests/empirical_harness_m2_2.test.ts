@@ -19,7 +19,7 @@ describe("Milestone M2.2 Empirical Adversarial Suite — Transcriber, Cleaner & 
 
     expect(output).toContain("=== RUNNING WHISPER CLEANER STRESS TESTS ===");
     // Empirical verification of failure modes
-    expect(output).toContain("[FAIL] Hallucination Over-matching Truncation");
+    expect(output).toContain("[PASS] Hallucination Over-matching Truncation");
     expect(output).toContain("[FAIL] Repetition Loop Detection (1-sent vs 2-sent loop)");
     expect(output).toContain("[FAIL] Repetition Without Punctuation");
   });

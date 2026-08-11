@@ -327,6 +327,13 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
 
 (append entries here: date, section, lane, what happened, verification result)
 
+- 2026-08-10 · Planning · Claude (Fable 5): audits (2 independent), interview (decisions
+  locked above), live analysis of all six sites, best-practices research, Sol adversarial
+  critique (21 findings; resolved in plan; 1 recorded rejection: no token auth). Plan
+  approved by Anthony. Section 1 assigned to Codex lane; Anthony chose
+  **gpt-5.6-terra · high** (the setup line's fallback) for Section 1. No implementation done
+  in the planning chat.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

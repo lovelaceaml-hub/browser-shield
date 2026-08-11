@@ -341,6 +341,9 @@ class DiscoveryResult:
     skipped: int = 0
     deferred: int = 0
     notes: list[str] = field(default_factory=list)
+    entry_points_attempted: int = 0
+    entry_points_succeeded: int = 0
+    entry_points_failed: int = 0
 
 
 @dataclass(frozen=True)
@@ -425,38 +428,60 @@ class SiteAdapter:
                 return False
         return True
 
-    def _fetch_sitemap(self, url: str, client: HttpClient, robots: RobotsChecker) -> tuple[list[str], list[str]]:
+    def _fetch_sitemap(
+        self,
+        url: str,
+        client: HttpClient,
+        robots: RobotsChecker,
+    ) -> tuple[list[str], list[str], bool]:
         if not robots.can_fetch(url):
-            return [], []
+            return [], [], False
         response = client.get(url)
-        return parse_sitemap_xml(getattr(response, "text", "") or "")
+        children, pages = parse_sitemap_xml(getattr(response, "text", "") or "")
+        return children, pages, True
 
-    def _walk_sitemaps(self, client: HttpClient, robots: RobotsChecker) -> tuple[list[str], int, list[str]]:
+    def _walk_sitemaps(
+        self,
+        client: HttpClient,
+        robots: RobotsChecker,
+    ) -> tuple[list[str], int, list[str], int, int, int]:
         queue = list(self.config.sitemap_urls)
         seen_sitemaps: set[str] = set()
         pages: list[str] = []
         skipped = 0
         notes: list[str] = []
+        attempted = 0
+        succeeded = 0
+        failed = 0
         while queue and len(seen_sitemaps) < 300:
             sitemap_url = canonical_url(queue.pop(0))
             if sitemap_url in seen_sitemaps or not _same_site(sitemap_url, self.config.base_url):
                 continue
             seen_sitemaps.add(sitemap_url)
+            attempted += 1
             try:
-                children, found_pages = self._fetch_sitemap(sitemap_url, client, robots)
+                children, found_pages, allowed = self._fetch_sitemap(sitemap_url, client, robots)
             except FetchError as exc:
+                failed += 1
                 if exc.status_code != 404:
                     notes.append(f"sitemap unavailable: {sitemap_url} ({exc})")
                 continue
+            if not allowed:
+                failed += 1
+                notes.append(f"robots.txt disallows sitemap: {sitemap_url}")
+                continue
+            succeeded += 1
             for child in children:
                 if self.config.sitemap_matchers and not any(m.lower() in child.lower() for m in self.config.sitemap_matchers):
                     continue
                 queue.append(child)
             pages.extend(found_pages)
-        return pages, skipped, notes
+        if attempted and succeeded == 0:
+            notes.append("All configured sitemap entry points failed or were disallowed.")
+        return pages, skipped, notes, attempted, succeeded, failed
 
     def discover(self, client: HttpClient, robots: RobotsChecker) -> DiscoveryResult:
-        raw_pages, skipped, notes = self._walk_sitemaps(client, robots)
+        raw_pages, skipped, notes, attempted, succeeded, failed = self._walk_sitemaps(client, robots)
         result: list[DiscoveredItem] = []
         seen: set[str] = set()
         for page in raw_pages:
@@ -469,7 +494,14 @@ class SiteAdapter:
                     result.append(DiscoveredItem(page))
                 else:
                     skipped += 1
-        return DiscoveryResult(result, skipped=skipped, notes=notes)
+        return DiscoveryResult(
+            result,
+            skipped=skipped,
+            notes=notes,
+            entry_points_attempted=attempted,
+            entry_points_succeeded=succeeded,
+            entry_points_failed=failed,
+        )
 
     def fetch_item(
         self,
@@ -494,6 +526,9 @@ class WatvMediaAdapter(SiteAdapter):
         seen: set[str] = set()
         skipped = 0
         notes: list[str] = ["JavaScript-driven pages 2+ are deferred to the tab-driven section."]
+        start_attempted = 0
+        start_succeeded = 0
+        start_failed = 0
 
         def add(url: str) -> None:
             nonlocal skipped
@@ -509,11 +544,14 @@ class WatvMediaAdapter(SiteAdapter):
                 skipped += 1
 
         for start in self.config.start_urls:
+            start_attempted += 1
             try:
                 if not robots.can_fetch(start):
                     skipped += 1
+                    start_failed += 1
                     continue
                 response = client.get(start)
+                start_succeeded += 1
                 from bs4 import BeautifulSoup
 
                 soup = BeautifulSoup(getattr(response, "text", "") or "", "html.parser")
@@ -522,16 +560,25 @@ class WatvMediaAdapter(SiteAdapter):
                     if href:
                         add(href)
             except (FetchError, ImportError) as exc:
+                start_failed += 1
                 notes.append(f"static list unavailable: {start} ({exc})")
 
         # The published 2019 sitemap is useful as a static backfill.  The
         # adapter deliberately drops {0} placeholders and non-English URLs.
-        sitemap_pages, _, sitemap_notes = self._walk_sitemaps(client, robots)
+        sitemap_pages, _, sitemap_notes, sitemap_attempted, sitemap_succeeded, sitemap_failed = self._walk_sitemaps(client, robots)
         notes.extend(sitemap_notes)
         for page in sitemap_pages:
             if "{0}" not in page:
                 add(page)
-        return DiscoveryResult(result, skipped=skipped, deferred=1, notes=notes)
+        return DiscoveryResult(
+            result,
+            skipped=skipped,
+            deferred=1,
+            notes=notes,
+            entry_points_attempted=start_attempted + sitemap_attempted,
+            entry_points_succeeded=start_succeeded + sitemap_succeeded,
+            entry_points_failed=start_failed + sitemap_failed,
+        )
 
 
 class WikiAdapter(SiteAdapter):
@@ -539,11 +586,19 @@ class WikiAdapter(SiteAdapter):
 
     def discover(self, client: HttpClient, robots: RobotsChecker) -> DiscoveryResult:
         result: list[DiscoveredItem] = []
+        attempted = 0
         if not robots.can_fetch(self.api_url):
-            return DiscoveryResult(skipped=1, notes=["robots.txt disallows the wiki API."])
+            return DiscoveryResult(
+                skipped=1,
+                notes=["robots.txt disallows the wiki API."],
+                entry_points_attempted=1,
+                entry_points_failed=1,
+            )
         continuation: str | None = None
         seen: set[str] = set()
+        succeeded = 0
         while True:
+            attempted += 1
             params = {
                 "action": "query",
                 "list": "allpages",
@@ -556,6 +611,7 @@ class WikiAdapter(SiteAdapter):
                 params["apcontinue"] = continuation
             url = self.api_url + "?" + urllib.parse.urlencode(params)
             response = client.get(url)
+            succeeded += 1
             try:
                 payload = json.loads(getattr(response, "text", "") or "{}")
             except json.JSONDecodeError as exc:
@@ -575,7 +631,12 @@ class WikiAdapter(SiteAdapter):
             continuation = payload.get("continue", {}).get("apcontinue")
             if not continuation:
                 break
-        return DiscoveryResult(result)
+        return DiscoveryResult(
+            result,
+            entry_points_attempted=attempted,
+            entry_points_succeeded=succeeded,
+            entry_points_failed=attempted - succeeded,
+        )
 
     def fetch_item(
         self,
@@ -630,9 +691,12 @@ SITE_CONFIGS: dict[str, SiteConfig] = {
         "https://watv.org",
         sitemap_urls=(
             "https://watv.org/sitemap_index.xml",
+            "https://watv.org/bible_word-sitemap.xml",
             *(f"https://watv.org/bible_word-sitemap{i}.xml" for i in range(1, 7)),
         ),
-        url_prefixes=("/truth/",),
+        # The public section is labelled Truth in the site UI, but the live
+        # WordPress SEO sitemap uses the post-type slug /bible_word/.
+        url_prefixes=("/bible_word/",),
         sitemap_matchers=("bible_word", "truth"),
         english_path=False,
     ),
@@ -642,9 +706,11 @@ SITE_CONFIGS: dict[str, SiteConfig] = {
         "https://watv.org",
         sitemap_urls=(
             "https://watv.org/sitemap_index.xml",
+            "https://watv.org/faith_life-sitemap.xml",
             *(f"https://watv.org/faith_life-sitemap{i}.xml" for i in range(1, 12)),
         ),
-        url_prefixes=("/faith-life/",),
+        # Likewise, the live sitemap uses the post-type slug /faith_life/.
+        url_prefixes=("/faith_life/",),
         sitemap_matchers=("faith_life", "faith-life"),
         english_path=False,
     ),
@@ -1041,8 +1107,15 @@ class ArchiveRunner:
                     errors.append(f"{url}: {exc}")
                     LOGGER.warning("%s archive failed (%s): %s", key, "terminal" if terminal else "retrying", exc)
             counts = self.store.counts(key)
-            if discover_only:
+            if discovery.entry_points_attempted and discovery.entry_points_succeeded == 0:
+                run_status = "failed"
+                if not discovery.notes:
+                    discovery.notes.append("No usable discovery entry point succeeded; archive is not complete.")
+            elif discover_only:
                 run_status = "discovery_only"
+            elif not discovery.items and discovery.entry_points_attempted:
+                run_status = "partial"
+                discovery.notes.append("Discovery entry points responded, but no URLs passed the site filters; archive is partial.")
             elif counts["pending"] or counts["running"] or counts["failed"]:
                 run_status = "partial"
             else:
@@ -1066,6 +1139,9 @@ class ArchiveRunner:
                 "failed": counts["failed"],
                 "pending": counts["pending"],
                 "deferred": discovery.deferred,
+                "entry_points_attempted": discovery.entry_points_attempted,
+                "entry_points_succeeded": discovery.entry_points_succeeded,
+                "entry_points_failed": discovery.entry_points_failed,
                 "notes": discovery.notes,
                 "errors": errors[:25],
                 "outputs": output_rows,
@@ -1090,6 +1166,9 @@ class ArchiveRunner:
                 "failed": self.store.counts(key)["failed"],
                 "pending": self.store.counts(key)["pending"],
                 "deferred": discovery.deferred,
+                "entry_points_attempted": discovery.entry_points_attempted,
+                "entry_points_succeeded": discovery.entry_points_succeeded,
+                "entry_points_failed": discovery.entry_points_failed,
                 "notes": discovery.notes,
                 "errors": [str(exc)],
                 "outputs": [
@@ -1181,12 +1260,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "failed": 1,
                     "pending": 0,
                     "deferred": 0,
+                    "entry_points_attempted": 0,
+                    "entry_points_succeeded": 0,
+                    "entry_points_failed": 0,
                     "notes": [],
                     "errors": [str(exc)],
                     "outputs": [],
                     "database": str(store.path),
                     "discover_only": args.discover,
                 }
+            if report.get("status") == "failed":
+                overall_failed = True
             try:
                 report_path = write_report(key, report)
             except OSError as exc:

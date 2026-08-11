@@ -362,6 +362,13 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   `My Drive/Browser Shield/`.
   Section 2's Section 1 reboot/review gate remains open.
 
+- 2026-08-11 · Emergency archive correction · Codex/Luna implementation with Terra review:
+  live verification found watv.org's current SEO sitemap uses `bible_word` and `faith_life`
+  paths, not the old numbered/section-path assumptions. Updated the temporary adapter with
+  those paths plus the numbered fallbacks, section-specific filters, and failure reporting so
+  zero discovery can no longer appear complete. The 13 focused tests passed; only the two
+  corrected watv.org archives remain to run.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

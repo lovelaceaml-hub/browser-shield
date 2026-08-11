@@ -158,6 +158,116 @@ class EmergencyArchiveTests(unittest.TestCase):
         self.assertEqual([item.url for item in result.items], ["https://example.com/en/public"])
         self.assertEqual(result.skipped, 1)
 
+    def test_watv_section_sitemaps_use_live_post_type_slugs(self):
+        index = """
+        <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <sitemap><loc>https://watv.org/bible_word-sitemap.xml</loc></sitemap>
+          <sitemap><loc>https://watv.org/faith_life-sitemap.xml</loc></sitemap>
+          <sitemap><loc>https://watv.org/post-sitemap.xml</loc></sitemap>
+        </sitemapindex>
+        """
+        truth = """
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://watv.org/bible_word/regulation-on-veil/</loc></url>
+          <url><loc>https://watv.org/bible_word/regulation-on-veil/</loc></url>
+          <url><loc>https://watv.org/faith_life/not-truth/</loc></url>
+        </urlset>
+        """
+        faith = """
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://watv.org/faith_life/hayward-ca-us/</loc></url>
+          <url><loc>https://watv.org/faith_life/nyanong-koung-us/</loc></url>
+          <url><loc>https://watv.org/bible_word/not-faith/</loc></url>
+        </urlset>
+        """
+
+        def responses():
+            values = {
+                "https://watv.org/robots.txt": FakeResponse("User-agent: *\nAllow: /\n"),
+                "https://watv.org/sitemap_index.xml": FakeResponse(index),
+                "https://watv.org/bible_word-sitemap.xml": FakeResponse(truth),
+                "https://watv.org/faith_life-sitemap.xml": FakeResponse(faith),
+            }
+            for i in range(1, 7):
+                values[f"https://watv.org/bible_word-sitemap{i}.xml"] = FakeResponse(status=404)
+            for i in range(1, 12):
+                values[f"https://watv.org/faith_life-sitemap{i}.xml"] = FakeResponse(status=404)
+            return values
+
+        truth_client, _ = self.make_client(responses())
+        truth_result = ARCHIVE.WordPressAdapter(ARCHIVE.SITE_CONFIGS["watv.org/truth"]).discover(
+            truth_client, ARCHIVE.RobotsChecker(truth_client)
+        )
+        self.assertEqual(
+            [item.url for item in truth_result.items],
+            ["https://watv.org/bible_word/regulation-on-veil"],
+        )
+        self.assertGreaterEqual(truth_result.entry_points_succeeded, 2)
+
+        faith_client, _ = self.make_client(responses())
+        faith_result = ARCHIVE.WordPressAdapter(ARCHIVE.SITE_CONFIGS["watv.org/faith-life"]).discover(
+            faith_client, ARCHIVE.RobotsChecker(faith_client)
+        )
+        self.assertEqual(
+            [item.url for item in faith_result.items],
+            [
+                "https://watv.org/faith_life/hayward-ca-us",
+                "https://watv.org/faith_life/nyanong-koung-us",
+            ],
+        )
+        self.assertGreaterEqual(faith_result.entry_points_succeeded, 2)
+
+    def test_zero_sitemap_discovery_is_failed_not_complete(self):
+        responses = {"https://watv.org/robots.txt": FakeResponse("User-agent: *\nAllow: /\n")}
+        for url in ARCHIVE.SITE_CONFIGS["watv.org/truth"].sitemap_urls:
+            responses[url] = FakeResponse(status=404)
+        client, _ = self.make_client(responses)
+        with tempfile.TemporaryDirectory() as temp:
+            store = ARCHIVE.ArchiveStore(Path(temp) / "checkpoint.sqlite3")
+            runner = ARCHIVE.ArchiveRunner(store, client=client, robots=ARCHIVE.RobotsChecker(client), paths_module=object())
+            report = runner.run_site("watv.org/truth", discover_only=True)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["discovered"], 0)
+            self.assertGreater(report["entry_points_attempted"], 0)
+            self.assertEqual(report["entry_points_succeeded"], 0)
+            self.assertTrue(any("entry point" in note for note in report["notes"]))
+            store.close()
+
+    def test_all_reports_failed_status_with_nonzero_exit(self):
+        class FailedStatusRunner:
+            def __init__(self, *_args, **_kwargs):
+                self.last_report = None
+
+            def run_site(self, site_key, **_kwargs):
+                config = ARCHIVE.SITE_CONFIGS[site_key]
+                return {
+                    "site": site_key,
+                    "slug": config.slug,
+                    "status": "failed",
+                    "discovered": 0,
+                    "archived": 0,
+                    "pending": 0,
+                    "errors": ["all configured entry points failed"],
+                }
+
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(ARCHIVE, "ArchiveRunner", FailedStatusRunner):
+                code = ARCHIVE.main(
+                    [
+                        "--all",
+                        "--discover",
+                        "--db",
+                        str(Path(temp) / "checkpoint.sqlite3"),
+                        "--report-dir",
+                        str(Path(temp) / "reports"),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            report_paths = list((Path(temp) / "reports").glob("*.json"))
+            self.assertEqual(len(report_paths), len(ARCHIVE.SITE_CONFIGS))
+            for report_path in report_paths:
+                self.assertEqual(__import__("json").loads(report_path.read_text())["status"], "failed")
+
     def test_atomic_outputs_and_manifest_after_both_files_exist(self):
         article = ARCHIVE.Article(
             "A Test Article",

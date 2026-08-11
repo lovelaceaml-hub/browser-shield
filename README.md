@@ -8,7 +8,7 @@ Personal, privacy-first web-behavior correction extension and Mac app for Safari
 - **Handoff:** [docs/HANDOFF.md](file:///Users/anthony/Projects/browser-shield/docs/HANDOFF.md)
 - **Spec Document (stale, pre-rebuild):** [docs/SPEC-BROWSER-SHIELD.md](file:///Users/anthony/Projects/browser-shield/docs/SPEC-BROWSER-SHIELD.md)
 - **Storage (Google Drive):** [Browser Shield Storage](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield) — emergency archive output is here; the planned legacy migration remains pending.
-- **Status:** Rebuild in progress. The separate emergency archive is running for the six public sites; Section 2 remains gated by the Section 1 reboot/review status.
+- **Status:** Rebuild in progress. Emergency archives are complete for Ahnsahnghong, Jerusalem Mother, Church of God Wiki, and static watvmedia material; corrected watv.org section archives are in progress. Section 2 remains gated by the Section 1 reboot/review status.
 
 ## Architecture Overview
 

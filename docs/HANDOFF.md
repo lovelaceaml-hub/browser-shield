@@ -16,6 +16,12 @@ material now. It is not the Section 2 crawler platform and does not use or chang
 - Durable SQLite checkpoints, logs, and JSON reports: `~/Library/Application Support/Browser Shield/`
 - First output pairs were verified for `ahnsahnghong.com` and `jerusalemmother.com`.
 
+Completed emergency archives: Ahnsahnghong (145 pages), Jerusalem Mother (196), Church of God Wiki
+(412), and static/sitemap-backed watvmedia (50). Watvmedia's JavaScript-only pages 2+ remain
+deferred to the planned tab-driven workflow. The watv.org Truth and Faith-Life sitemap adapter
+was corrected on 2026-08-11 to follow the site's current `bible_word` and `faith_life` sitemap
+paths; those two archives are the remaining live jobs.
+
 The one-time background job honors robots.txt, a two-second host delay with jitter, public HTTP(S)-only requests,
 and retries. `watv.org` truth and faith-life run through a single job to preserve that shared
 host limit. JavaScript-only watvmedia pages beyond the static/sitemap-backed material remain

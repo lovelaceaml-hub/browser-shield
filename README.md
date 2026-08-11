@@ -5,7 +5,8 @@ Personal, privacy-first web-behavior correction extension and Mac app for Safari
 ## Quick links
 
 - **Spec Document:** [docs/SPEC-BROWSER-SHIELD.md](file:///Users/anthony/Projects/browser-shield/docs/SPEC-BROWSER-SHIELD.md)
-- **Status:** Specification locked; ready for Phase 1 monorepo scaffolding.
+- **Storage (Google Drive):** [Browser Shield Storage](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Anthony%20Mac%20Storage/Browser%20Shield)
+- **Status:** Ultimate Suite fully built, tested, and active.
 
 ## Architecture Overview
 

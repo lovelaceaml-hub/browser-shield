@@ -1,0 +1,9 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["tests/**/*.test.ts"],
+    exclude: [".agents/**", "node_modules/**", "dist/**"],
+    fileParallelism: false
+  }
+});

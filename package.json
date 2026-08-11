@@ -4,6 +4,9 @@
   "private": true,
   "description": "Personal, privacy-first web-behavior correction extension and Mac app for Safari and Chrome.",
   "type": "module",
+  "bin": {
+    "browser-shield": "bin/cli.js"
+  },
   "scripts": {
     "build": "node build.js",
     "test": "vitest run"

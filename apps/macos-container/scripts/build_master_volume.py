@@ -50,7 +50,12 @@ def parse_html_to_docx(doc: Document, html_content: str):
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html_content, 'html.parser')
         
-        for elem in soup.children:
+        container_tags = {
+            'div', 'article', 'section', 'main', 'body', 'header', 'footer',
+            'aside', 'nav', 'form', 'figure', 'figcaption', 'center'
+        }
+
+        def _process_element(elem):
             if not hasattr(elem, 'name') or elem.name is None:
                 txt = str(elem).strip()
                 if txt:
@@ -59,15 +64,19 @@ def parse_html_to_docx(doc: Document, html_content: str):
                     r = p.add_run(txt)
                     r.font.name = 'Calibri'
                     r.font.size = Pt(11)
-                continue
+                return
 
-            if elem.name in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']:
-                level = int(elem.name[1])
-                h = doc.add_heading(level=min(level, 3))
-                r = h.add_run(elem.get_text().strip())
-                r.font.name = 'Arial'
-                r.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
-            elif elem.name == 'p':
+            tag_name = elem.name.lower()
+
+            if tag_name in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']:
+                level = int(tag_name[1])
+                txt = elem.get_text().strip()
+                if txt:
+                    h = doc.add_heading(level=min(level, 3))
+                    r = h.add_run(txt)
+                    r.font.name = 'Arial'
+                    r.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
+            elif tag_name == 'p':
                 txt = elem.get_text().strip()
                 if txt:
                     p = doc.add_paragraph()
@@ -76,16 +85,37 @@ def parse_html_to_docx(doc: Document, html_content: str):
                     r = p.add_run(txt)
                     r.font.name = 'Calibri'
                     r.font.size = Pt(11)
-            elif elem.name in ['ul', 'ol']:
-                for li in elem.find_all('li'):
+            elif tag_name in ['ul', 'ol']:
+                lis = elem.find_all('li', recursive=False) or elem.find_all('li')
+                for li in lis:
                     txt = li.get_text().strip()
                     if txt:
-                        p = doc.add_paragraph(style='List Bullet' if elem.name == 'ul' else 'List Number')
+                        p = doc.add_paragraph(style='List Bullet' if tag_name == 'ul' else 'List Number')
                         p.paragraph_format.space_after = Pt(3)
                         r = p.add_run(txt)
                         r.font.name = 'Calibri'
                         r.font.size = Pt(11)
-            elif elem.name == 'blockquote':
+            elif tag_name == 'table':
+                rows = elem.find_all('tr')
+                if rows:
+                    num_cols = max(len(r.find_all(['td', 'th'])) for r in rows)
+                    if num_cols > 0:
+                        t = doc.add_table(rows=len(rows), cols=num_cols)
+                        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+                        for r_idx, r_elem in enumerate(rows):
+                            cells = r_elem.find_all(['td', 'th'])
+                            for c_idx, c_elem in enumerate(cells):
+                                if c_idx < num_cols:
+                                    cell = t.rows[r_idx].cells[c_idx]
+                                    txt = c_elem.get_text().strip()
+                                    p = cell.paragraphs[0]
+                                    r = p.add_run(txt)
+                                    r.font.name = 'Calibri'
+                                    r.font.size = Pt(9.5)
+                                    if c_elem.name == 'th' or r_idx == 0:
+                                        r.font.bold = True
+                                        set_cell_background(cell, "F3F4F6")
+            elif tag_name == 'blockquote':
                 txt = elem.get_text().strip()
                 if txt:
                     p = doc.add_paragraph()
@@ -95,7 +125,7 @@ def parse_html_to_docx(doc: Document, html_content: str):
                     r.font.name = 'Calibri'
                     r.font.italic = True
                     r.font.color.rgb = RGBColor(0x4B, 0x55, 0x63)
-            elif elem.name in ['pre', 'code']:
+            elif tag_name in ['pre', 'code']:
                 txt = elem.get_text().strip()
                 if txt:
                     p = doc.add_paragraph()
@@ -105,14 +135,25 @@ def parse_html_to_docx(doc: Document, html_content: str):
                     r.font.name = 'Courier New'
                     r.font.size = Pt(9.5)
                     r.font.color.rgb = RGBColor(0x37, 0x41, 0x51)
+            elif tag_name in container_tags:
+                for child in elem.children:
+                    _process_element(child)
             else:
-                txt = elem.get_text().strip()
-                if txt:
-                    p = doc.add_paragraph()
-                    p.paragraph_format.space_after = Pt(6)
-                    r = p.add_run(txt)
-                    r.font.name = 'Calibri'
-                    r.font.size = Pt(11)
+                child_tags = [c for c in getattr(elem, 'children', []) if hasattr(c, 'name') and c.name]
+                if child_tags:
+                    for child in elem.children:
+                        _process_element(child)
+                else:
+                    txt = elem.get_text().strip()
+                    if txt:
+                        p = doc.add_paragraph()
+                        p.paragraph_format.space_after = Pt(6)
+                        r = p.add_run(txt)
+                        r.font.name = 'Calibri'
+                        r.font.size = Pt(11)
+
+        for child in soup.children:
+            _process_element(child)
     except Exception:
         lines = html_content.splitlines()
         for line in lines:

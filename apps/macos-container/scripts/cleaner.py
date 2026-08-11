@@ -8,34 +8,35 @@ import re
 from typing import List, Dict, Any, Optional
 
 HALLUCINATION_PATTERNS = [
-    r"(?i)thank\s+you\s+for\s+watching.*",
-    r"(?i)thanks\s+for\s+watching.*",
-    r"(?i)subtitles\s+by\s+.*",
-    r"(?i)amara\.org.*",
-    r"(?i)subscribe\s+to\s+my\s+channel.*",
-    r"(?i)like\s+and\s+subscribe.*",
-    r"(?i)please\s+subscribe.*",
-    r"(?i)see\s+you\s+in\s+the\s+next\s+video.*",
-    r"(?i)thanks\s+for\s+listening.*",
+    r"(?i)^\s*thank\s+you\s+for\s+watching[\s.!?]*$",
+    r"(?i)^\s*thanks\s+for\s+watching[\s.!?]*$",
+    r"(?i)^\s*subtitles\s+by\b[^\n]*?$",
+    r"(?i)^\s*amara\.org\b[^\n]*?$",
+    r"(?i)^\s*subscribe\s+to\s+my\s+channel[\s.!?]*$",
+    r"(?i)^\s*like\s+and\s+subscribe[\s.!?]*$",
+    r"(?i)^\s*please\s+subscribe[\s.!?]*$",
+    r"(?i)^\s*see\s+you\s+in\s+the\s+next\s+video[\s.!?]*$",
+    r"(?i)^\s*thanks\s+for\s+listening[\s.!?]*$",
 ]
 
-FILLER_REGEX = re.compile(r"\b(um|uh|you know|er|ah|hmm)\b[\s,]*", re.IGNORECASE)
+FILLER_REGEX = re.compile(r"\b(um|uh|er|ah|hmm)\b[\s,]*", re.IGNORECASE)
 
 def remove_hallucinations(text: str) -> str:
     """Strip known Whisper hallucination strings and subtitle watermarks."""
     if not text:
         return ""
     for pattern in HALLUCINATION_PATTERNS:
-        text = re.sub(pattern, "", text)
+        text = re.sub(pattern, "", text, flags=re.MULTILINE)
     return text.strip()
 
 def remove_fillers(text: str) -> str:
-    """Remove filler words like 'um', 'uh', 'you know' from text."""
+    """Remove filler words like 'um', 'uh', 'er', 'ah', 'hmm' from text."""
     if not text:
         return ""
     cleaned = FILLER_REGEX.sub("", text)
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = re.sub(r"\s+([,.!?])", r"\1", cleaned)
+    cleaned = re.sub(r"^\s*[,.!?]\s*", "", cleaned)
     return cleaned.strip()
 
 def deduplicate_repeats(text: str) -> str:

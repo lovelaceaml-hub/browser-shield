@@ -52,6 +52,22 @@ def sanitize_filename(name: str) -> str:
     name = re.sub(r'\s+', "_", name)
     return name.strip("_") or "doc"
 
+DRIVE_ROOT = os.path.expanduser("~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Anthony Mac Storage/Browser Shield")
+
+def get_default_captures_dir() -> str:
+    if os.path.exists(os.path.dirname(DRIVE_ROOT)):
+        d = os.path.join(DRIVE_ROOT, "Website Captures")
+        os.makedirs(d, exist_ok=True)
+        return d
+    return os.path.expanduser("~/Downloads/Website Captures")
+
+def get_default_transcripts_dir() -> str:
+    if os.path.exists(os.path.dirname(DRIVE_ROOT)):
+        d = os.path.join(DRIVE_ROOT, "Video Transcripts")
+        os.makedirs(d, exist_ok=True)
+        return d
+    return os.path.expanduser("~/Documents/Video Transcripts")
+
 def is_path_allowed(target_path: str) -> bool:
     if not target_path:
         return False
@@ -63,6 +79,8 @@ def is_path_allowed(target_path: str) -> bool:
     allowed_bases = [
         os.path.realpath(os.path.expanduser("~/Downloads/Website Captures")),
         os.path.realpath(os.path.expanduser("~/Documents/Video Transcripts")),
+        os.path.realpath(get_default_captures_dir()),
+        os.path.realpath(get_default_transcripts_dir()),
         os.path.realpath("/tmp"),
         os.path.realpath(os.path.expanduser("/tmp")),
         os.path.realpath(tempfile.gettempdir())
@@ -369,7 +387,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                 content = art_data.get("content_html") or art_data.get("content") or art_data.get("text") or art_data.get("mainText") or ""
                 captured_at = art_data.get("capturedAt") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                out_dir = body.get("output_dir") or os.path.expanduser("~/Downloads/Website Captures")
+                out_dir = body.get("output_dir") or get_default_captures_dir()
                 domain_dir = os.path.join(out_dir, sanitize_filename(domain))
                 os.makedirs(domain_dir, exist_ok=True)
 
@@ -414,7 +432,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 title = body.get("title") or "Website Captures — Master Volume Handbook"
                 subtitle = body.get("subtitle") or "Compiled Web Articles & Sovereignty Archive"
-                out_dir = body.get("output_dir") or os.path.expanduser("~/Downloads/Website Captures")
+                out_dir = body.get("output_dir") or get_default_captures_dir()
 
                 if not articles:
                     self._send_error("Missing articles array in compile payload")
@@ -496,17 +514,23 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
         dirs_to_scan = []
         if not category_filter or category_filter == "captures":
+            dirs_to_scan.append(("captures", get_default_captures_dir()))
             dirs_to_scan.append(("captures", os.path.expanduser("~/Downloads/Website Captures")))
         if not category_filter or category_filter == "transcripts":
+            dirs_to_scan.append(("transcripts", get_default_transcripts_dir()))
             dirs_to_scan.append(("transcripts", os.path.expanduser("~/Documents/Video Transcripts")))
 
+        seen_paths = set()
         for cat, base_dir in dirs_to_scan:
             if not os.path.exists(base_dir):
                 continue
             for root, _, files in os.walk(base_dir):
                 for f in files:
                     if f.endswith((".docx", ".md")):
-                        full_path = os.path.join(root, f)
+                        full_path = os.path.realpath(os.path.join(root, f))
+                        if full_path in seen_paths:
+                            continue
+                        seen_paths.add(full_path)
                         try:
                             stat = os.stat(full_path)
                             documents.append({

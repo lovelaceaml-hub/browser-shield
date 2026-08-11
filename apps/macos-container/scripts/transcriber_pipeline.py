@@ -83,7 +83,7 @@ def download_audio_yt_dlp(url: str, tmp_dir: str) -> Dict[str, Any]:
         info = ydl.extract_info(url, download=True)
         title = info.get('title', 'Untitled Video')
         uploader = info.get('uploader', info.get('channel', 'Unknown Author'))
-        duration = info.get('duration', 0)
+        duration = info.get('duration') or 0
         webpage_url = info.get('webpage_url', url)
         site = info.get('extractor_key', 'Video')
         
@@ -173,10 +173,13 @@ def generate_timestamped_docx(metadata: Dict[str, Any], segments: List[Dict[str,
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
     
+    dur_sec = int(metadata.get('duration') or 0)
+    dur_str = f"{dur_sec // 60}m {dur_sec % 60}s"
+
     rows_data = [
         ("Source URL:", metadata.get('url', '')),
         ("Author / Channel:", metadata.get('uploader', '')),
-        ("Duration:", f"{int(metadata.get('duration', 0) // 60)}m {int(metadata.get('duration', 0) % 60)}s"),
+        ("Duration:", dur_str),
         ("Engine / Site:", f"{metadata.get('site', 'Web')} (Whisper Transcribed)")
     ]
     
@@ -289,7 +292,11 @@ def run_transcription_pipeline(
 ) -> Dict[str, Any]:
     """Execute complete download, transcription, cleaning, and dual docx/md generation pipeline."""
     if not output_dir:
-        output_dir = os.path.expanduser("~/Documents/Video Transcripts")
+        drive_root = os.path.expanduser("~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Anthony Mac Storage/Browser Shield")
+        if os.path.exists(os.path.dirname(drive_root)):
+            output_dir = os.path.join(drive_root, "Video Transcripts")
+        else:
+            output_dir = os.path.expanduser("~/Documents/Video Transcripts")
     
     os.makedirs(output_dir, exist_ok=True)
     

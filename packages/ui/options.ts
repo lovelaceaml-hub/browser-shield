@@ -495,9 +495,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderAdaptersTable();
   });
 
-  // Monitor Elements
   const monitorUrlInput = document.getElementById("monitorUrlInput") as HTMLInputElement;
   const monitorTitleInput = document.getElementById("monitorTitleInput") as HTMLInputElement;
+  const monitorIntervalSelect = document.getElementById("monitorIntervalSelect") as HTMLSelectElement;
   const addMonitorBtn = document.getElementById("addMonitorBtn") as HTMLButtonElement;
   const monitorsTableBody = document.getElementById("monitorsTableBody") as HTMLElement;
 
@@ -527,7 +527,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       titleTd.innerHTML = `<strong>${mon.title || "Monitored Site"}</strong><br><small style="color: var(--text-muted);">${mon.url}</small>`;
 
       const schedTd = document.createElement("td");
-      schedTd.textContent = `Every ${mon.intervalHours || 24}h`;
+      const hours = mon.intervalHours || 24;
+      schedTd.textContent = hours >= 168 ? "Every 7 Days" : `Every ${hours}h`;
 
       const checkedTd = document.createElement("td");
       checkedTd.textContent = mon.lastCheckedAt ? new Date(mon.lastCheckedAt).toLocaleTimeString() : "Pending";
@@ -570,11 +571,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
     const title = monitorTitleInput.value.trim() || url;
+    const intervalHours = parseInt(monitorIntervalSelect.value, 10) || 24;
     const monItem = {
       id: Date.now().toString(),
       url,
       title,
-      intervalHours: 24,
+      intervalHours,
       enabled: true,
       lastCheckedAt: new Date().toISOString()
     };

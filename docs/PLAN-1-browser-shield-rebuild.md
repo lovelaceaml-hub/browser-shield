@@ -398,6 +398,35 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   page and video identity before skipping; this emergency transcript work does not open the
   Section 2 gate, and Section 1 reboot and review status remain pending.
 
+- 2026-08-11 · WATV sermon manuscript pass · Codex lane (frontier/high): added
+  `tools/watvmedia_manuscript.py` and `tools/watvmedia_whisper.py` plus focused tests. The
+  manuscript layer follows Anthony's theological-editor format: main speaker unlabeled,
+  conversational Scripture lead-ins removed, bold-reference blockquotes, readable H2/H3
+  structure, surgical ASR cleanup, and separate polished Markdown/Word files so the original
+  caption evidence remains untouched. The formatter preserves Scripture wording actually
+  spoken and marks references without spoken wording instead of inventing or silently
+  inserting NIV text. Three caption manuscripts were completed and visually checked; the
+  remaining caption manuscripts are running through a resumable local Gemma batch. The first
+  no-caption sermon (“Jesus’ Life and Environment”) has a four-file local Whisper fallback
+  set; the remaining no-caption fallbacks are running through a resumable batch. Focused
+  verification: 7 caption tests, 2 manuscript tests, 2 Whisper tests, Python syntax checks,
+  and representative DOCX render inspection. Section 1 reboot/review gate remains open; no
+  crawler files were deleted.
+
+- 2026-08-12 · WATV polished sermon archive completion · Codex lane (frontier/high):
+  consolidated the earlier legacy WATV archive into the canonical `My Drive/Browser Shield/watvmedia.org/`
+  folder without deleting the legacy copy. The 48-page sermon listing now has 31 public-caption
+  transcript sets and 17 local-Whisper fallback sets, each with timestamped and clean-reading
+  evidence plus a polished Markdown and Word manuscript (48 of each). The formatter now uses an
+  exact ordered source-token guard after approved Scripture lead-in/citation cleanup, rejects
+  invented, omitted, duplicated, or reordered teaching, collapses redundant chapter/verse callouts,
+  and validates Word headings. The Whisper downloader prefers the stable Android muxed stream to
+  recover temporary YouTube 403 failures; all 17 fallback sets completed. Validation: 11 manuscript tests, 3
+  Whisper tests, 7 transcript tests, Python syntax checks, all 48 end-to-end manuscript checks,
+  representative caption/Whisper DOCX render inspection, and the full extension suite (`npm test`:
+  69 tests passed). Section 1 reboot/review gate remains
+  open; crawler files were not deleted.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

@@ -69,8 +69,28 @@ def test_public_caption_probe_is_caption_first() -> None:
         whisper.fetch_youtube_captions = original
 
 
+def test_public_caption_probe_rate_limit_does_not_trigger_whisper() -> None:
+    page = SermonPage(
+        "https://watvmedia.org/en/media/test",
+        "Test Sermon",
+        "https://www.youtube.com/watch?v=ABCDEF12345",
+        "ABCDEF12345",
+    )
+
+    def blocked_fetch(video_id, *, languages, allow_ytdlp_fallback):
+        raise whisper.CaptionProbeBlocked("YouTube caption probe blocked")
+
+    original = whisper.fetch_youtube_captions
+    whisper.fetch_youtube_captions = blocked_fetch
+    try:
+        assert whisper.public_captions_available(page) is None
+    finally:
+        whisper.fetch_youtube_captions = original
+
+
 if __name__ == "__main__":
     test_whisper_markdown_identifies_local_provenance()
     test_whisper_paths_are_distinct_from_caption_paths()
     test_public_caption_probe_is_caption_first()
-    print("3 tests passed")
+    test_public_caption_probe_rate_limit_does_not_trigger_whisper()
+    print("4 tests passed")

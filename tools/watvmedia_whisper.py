@@ -33,16 +33,20 @@ from watvmedia_transcripts import (  # noqa: E402
     LIST_URL,
     USER_AGENT,
     CaptionResult,
+    CaptionProbeBlocked,
     SermonPage,
     _docx_text,
     _metadata_lines,
     clean_reading_paragraphs,
     discover_sermon_pages,
+    discover_all_sermon_pages,
     existing_transcript_set_matches,
     fetch_youtube_captions,
     format_timestamp,
     normalize_segments,
     resolve_sermon_page,
+    _get_with_retries,
+    _watv_session,
 )
 
 HELPER_DAEMON = PROJECT_ROOT / "apps" / "helper-daemon"
@@ -286,8 +290,8 @@ def page_is_existing_caption_archive(page: SermonPage) -> bool:
     return False
 
 
-def public_captions_available(page: SermonPage) -> bool:
-    """Check public captions without downloading audio or video media."""
+def public_captions_available(page: SermonPage) -> bool | None:
+    """Check captions without media download; ``None`` means unverified."""
 
     try:
         fetch_youtube_captions(
@@ -296,6 +300,10 @@ def public_captions_available(page: SermonPage) -> bool:
             allow_ytdlp_fallback=False,
         )
         return True
+    except CaptionProbeBlocked:
+        # Never treat an IP/rate-limit response as proof that captions do not
+        # exist: doing so would incorrectly trigger the Whisper fallback.
+        return None
     except Exception:
         return False
 
@@ -308,6 +316,9 @@ def write_report(results: list[dict[str, Any]], *, requested: int, model: str, l
         "completed_items": sum(1 for item in results if item.get("ok") and not item.get("skipped")),
         "skipped_items": sum(1 for item in results if item.get("skipped")),
         "failed_items": sum(1 for item in results if not item.get("ok")),
+        "caption_probe_blocked_items": sum(
+            1 for item in results if item.get("reason") == "caption_probe_blocked"
+        ),
         "model": model,
         "policy": "Caption-first archive remains authoritative; local Whisper is used only when no public English/Korean YouTube captions are available.",
         "results": results,
@@ -315,26 +326,49 @@ def write_report(results: list[dict[str, Any]], *, requested: int, model: str, l
     return paths.write_text(SITE_SLUG, REPORT_NAME, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
 
-def resolve_pages(session: requests.Session, *, listing_url: str, page_url: str | None, limit: int) -> list[SermonPage]:
+def resolve_pages(
+    session: requests.Session,
+    *,
+    listing_url: str,
+    page_url: str | None,
+    limit: int,
+    all_pages: bool = False,
+    page_delay: float = 0.5,
+    detail_delay: float = 1.2,
+    start_index: int = 0,
+) -> list[SermonPage]:
     if page_url:
         url = page_url.rstrip("/")
-        response = session.get(url, timeout=DEFAULT_TIMEOUT)
-        response.raise_for_status()
+        response = _get_with_retries(_watv_session(), url)
         fallback = url.rsplit("/", 1)[-1].replace("-", " ").title()
         page = SermonPage(url, fallback, "", "")
         return [resolve_sermon_page(page, response.text)]
-    response = session.get(listing_url, timeout=DEFAULT_TIMEOUT)
-    response.raise_for_status()
-    pages = discover_sermon_pages(response.text, listing_url=listing_url, limit=None)
+    if all_pages:
+        pages = discover_all_sermon_pages(
+            session,
+            listing_url=listing_url,
+            page_delay=page_delay,
+        )
+    else:
+        response = _get_with_retries(session, listing_url)
+        pages = discover_sermon_pages(response.text, listing_url=listing_url, limit=None)
+    # Listing pagination sets cookies that intermittently make detail endpoints
+    # return HTTP 400.  The detail pages are public and work reliably without
+    # those pagination cookies.
+    session.cookies.clear()
+    if start_index:
+        pages = pages[max(0, start_index):]
     resolved: list[SermonPage] = []
     for page in pages:
-        page_response = session.get(page.page_url, timeout=DEFAULT_TIMEOUT)
-        page_response.raise_for_status()
+        detail_session = _watv_session()
+        page_response = _get_with_retries(detail_session, page.page_url)
         resolved_page = resolve_sermon_page(page, page_response.text)
         if resolved_page.video_id:
             resolved.append(resolved_page)
         if limit and len(resolved) >= limit:
             break
+        if detail_delay > 0 and page is not pages[-1]:
+            time.sleep(detail_delay)
     return resolved
 
 
@@ -342,14 +376,46 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--page", help="Transcribe one explicit WATV Media sermon page")
     parser.add_argument("--limit", type=int, default=0, help="Maximum number of resolved pages")
+    parser.add_argument(
+        "--start-index",
+        type=int,
+        default=0,
+        help="Zero-based listing offset before resolving pages (use with --all-pages)",
+    )
     parser.add_argument("--listing-url", default=LIST_URL)
     parser.add_argument("--model", default=DEFAULT_WHISPER_MODEL, help="Whisper model name (default: small)")
     parser.add_argument("--resume", action="store_true", help="Skip completed local-Whisper file sets")
+    parser.add_argument(
+        "--all-pages",
+        action="store_true",
+        help="Walk every paginated Sermon listing page (default processes only the first page)",
+    )
+    parser.add_argument(
+        "--page-delay",
+        type=float,
+        default=0.5,
+        help="Seconds between paginated listing requests (default: 0.5)",
+    )
+    parser.add_argument(
+        "--detail-delay",
+        type=float,
+        default=1.2,
+        help="Seconds between sermon detail requests (default: 1.2)",
+    )
     args = parser.parse_args(argv)
 
     session = requests.Session()
     session.headers.update({"User-Agent": USER_AGENT})
-    pages = resolve_pages(session, listing_url=args.listing_url, page_url=args.page, limit=args.limit)
+    pages = resolve_pages(
+        session,
+        listing_url=args.listing_url,
+        page_url=args.page,
+        limit=args.limit,
+        all_pages=args.all_pages,
+        page_delay=args.page_delay,
+        detail_delay=args.detail_delay,
+        start_index=args.start_index,
+    )
     if not pages:
         print(json.dumps({"ok": False, "error": "No WATV sermon pages with YouTube videos found"}))
         return 1
@@ -367,7 +433,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             results.append({"ok": True, "skipped": True, "reason": "caption_archive_exists", **prefix})
             print(json.dumps({"status": "skipped_caption_archive", **prefix}), flush=True)
             continue
-        if public_captions_available(page):
+        caption_status = public_captions_available(page)
+        if caption_status is None:
+            result = {
+                "ok": True,
+                "skipped": True,
+                "reason": "caption_probe_blocked",
+                "note": "Caption availability is unverified; Whisper was not started.",
+                **prefix,
+            }
+            results.append(result)
+            print(json.dumps({"status": "paused_caption_probe", **result}), flush=True)
+            write_report(results, requested=len(pages), model=args.model, listing_url=args.listing_url)
+            continue
+        if caption_status:
             results.append({"ok": True, "skipped": True, "reason": "public_caption_available", **prefix})
             print(json.dumps({"status": "skipped_public_captions", **prefix}), flush=True)
             continue

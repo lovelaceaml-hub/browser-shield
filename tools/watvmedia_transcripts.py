@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import tempfile
+import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,10 +43,20 @@ import paths  # noqa: E402  (trusted Drive writer)
 
 
 LIST_URL = "https://watvmedia.org/en/media/list?WATV_MEDIA_GB=1"
+LIST_POST_PATH = "/en/media/list"
 WATV_HOST = "watvmedia.org"
 USER_AGENT = "BrowserShieldWATVTranscript/1.0 (+local archive)"
 DEFAULT_TIMEOUT = (10.0, 45.0)
+DEFAULT_DETAIL_DELAY = 1.2
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,}$")
+
+
+class _TimeoutSession(requests.Session):
+    """Requests session that prevents a YouTube caption probe hanging forever."""
+
+    def request(self, *args: Any, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", DEFAULT_TIMEOUT[1])
+        return super().request(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -66,6 +77,10 @@ class CaptionResult:
     language: str
     source: str
     generated: bool | None
+
+
+class CaptionProbeBlocked(RuntimeError):
+    """YouTube refused the caption probe, so availability is unverified."""
 
 
 class _PageParser(HTMLParser):
@@ -236,6 +251,76 @@ def discover_sermon_pages(
     return pages
 
 
+def _listing_page_response(
+    session: requests.Session,
+    *,
+    listing_url: str,
+    page_number: int,
+) -> requests.Response:
+    """Fetch one listing page using WATV's GET + form-POST pagination flow."""
+
+    if page_number == 1:
+        response = session.get(listing_url, timeout=DEFAULT_TIMEOUT)
+    else:
+        parsed = urllib.parse.urlsplit(listing_url)
+        query = urllib.parse.parse_qs(parsed.query)
+        post_url = urllib.parse.urlunsplit(
+            (parsed.scheme or "https", parsed.netloc or WATV_HOST, LIST_POST_PATH, "", "")
+        )
+        response = session.post(
+            post_url,
+            data={
+                "WATV_MEDIA_GB": query.get("WATV_MEDIA_GB", ["1"])[0],
+                "CATEGORY1_CD": "",
+                "CATEGORY_CD": "",
+                "SEARCH_TERM": "",
+                "PAGE": str(page_number),
+                "AUDIO_YN": "",
+            },
+            timeout=DEFAULT_TIMEOUT,
+        )
+    response.raise_for_status()
+    return response
+
+
+def discover_all_sermon_pages(
+    session: requests.Session,
+    *,
+    listing_url: str = LIST_URL,
+    max_pages: int | None = None,
+    page_delay: float = 0.5,
+) -> list[SermonPage]:
+    """Walk every public WATV Sermon listing page and deduplicate item URLs.
+
+    The site renders page 1 with GET, then submits pages 2+ as a form POST from
+    its JavaScript ``paging()`` helper.  Stop only after a page is empty or adds
+    no new sermon URLs, so the final short page is retained and an unexpected
+    pagination change cannot loop forever.
+    """
+
+    pages: list[SermonPage] = []
+    seen: set[str] = set()
+    page_number = 1
+    while True:
+        response = _listing_page_response(
+            session,
+            listing_url=listing_url,
+            page_number=page_number,
+        )
+        current = discover_sermon_pages(response.text, listing_url=listing_url)
+        new_pages = [page for page in current if page.page_url not in seen]
+        if not new_pages:
+            break
+        pages.extend(new_pages)
+        seen.update(page.page_url for page in new_pages)
+        if max_pages is not None and page_number >= max_pages:
+            break
+        page_number += 1
+        if page_delay > 0:
+            time.sleep(page_delay)
+    return pages
+
+
 def resolve_sermon_page(
     page: SermonPage,
     page_html: str,
@@ -349,7 +434,9 @@ def fetch_youtube_captions(
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
 
-        api = YouTubeTranscriptApi()
+        caption_http = _TimeoutSession()
+        caption_http.headers.update({"Connection": "close"})
+        api = YouTubeTranscriptApi(http_client=caption_http)
         tracks = list(api.list(video_id))
         allowed = {language.lower() for language in languages}
         candidates = [
@@ -395,7 +482,18 @@ def fetch_youtube_captions(
     # Optional caption-only fallback: yt-dlp asks YouTube for the VTT track and
     # skips the media download entirely.  It is opt-in because a video with no
     # public captions can make yt-dlp spend several minutes retrying a 429.
+    blocked_markers = (
+        "youtube is blocking requests",
+        "http error 429",
+        "too many requests",
+        "requestblocked",
+        "ipblocked",
+    )
     if not allow_ytdlp_fallback:
+        if any(marker in api_error_text.lower() for marker in blocked_markers):
+            raise CaptionProbeBlocked(
+                f"YouTube caption probe blocked for {video_id} ({api_error_text})"
+            )
         raise RuntimeError(f"No public captions for {video_id} ({api_error_text})")
 
     try:
@@ -615,6 +713,28 @@ def existing_transcript_set_matches(page: SermonPage, stem_suffix: str = "") -> 
     )
 
 
+def existing_whisper_set_matches(page: SermonPage) -> bool:
+    """Return whether the local-Whisper quartet already covers this video."""
+
+    directory = paths.site_directory("watvmedia.org")
+    for suffix in ("", f" - {page.video_id}"):
+        stem = f"{page.title}{suffix} - Whisper Local"
+        names = (
+            f"{stem} - Timestamped.md",
+            f"{stem} - Clean Reading.md",
+            f"{stem} - Timestamped.docx",
+            f"{stem} - Clean Reading.docx",
+        )
+        files = [directory / paths.sanitize_filename(name) for name in names]
+        if not all(path.is_file() and path.stat().st_size > 0 for path in files):
+            continue
+        timestamped = files[0].read_text(encoding="utf-8", errors="replace")
+        clean = files[1].read_text(encoding="utf-8", errors="replace")
+        if page.page_url in timestamped and page.youtube_url in timestamped and page.youtube_url in clean:
+            return True
+    return False
+
+
 def find_existing_transcript_suffix(page: SermonPage) -> str | None:
     """Return the matching base or duplicate-title suffix, if archived."""
 
@@ -712,15 +832,56 @@ def capture_sermon(
 
 
 def _fetch_listing(session: requests.Session, url: str) -> str:
-    response = session.get(url, timeout=DEFAULT_TIMEOUT)
-    response.raise_for_status()
-    return response.text
+    return _get_with_retries(session, url).text
+
+
+def _watv_session() -> requests.Session:
+    """Create a short-lived WATV detail session.
+
+    The public detail endpoint intermittently returns HTTP 400 after many
+    requests on one keep-alive session.  A fresh session per detail page keeps
+    the archive resumable without carrying pagination cookies or a stale
+    connection across hundreds of pages.
+    """
+
+    session = requests.Session()
+    session.headers.update({"User-Agent": USER_AGENT, "Connection": "close"})
+    return session
+
+
+def _get_with_retries(
+    session: requests.Session,
+    url: str,
+    *,
+    attempts: int = 3,
+    retry_delay: float = 1.5,
+) -> requests.Response:
+    """Fetch a WATV page with bounded recovery from transient 400/429 errors."""
+
+    last_response: requests.Response | None = None
+    for attempt in range(attempts):
+        response = session.get(url, timeout=DEFAULT_TIMEOUT)
+        last_response = response
+        if response.status_code not in {400, 429, 500, 502, 503, 504}:
+            response.raise_for_status()
+            return response
+        if attempt + 1 >= attempts:
+            break
+        retry_after = response.headers.get("Retry-After", "")
+        try:
+            wait = max(0.0, float(retry_after))
+        except ValueError:
+            wait = retry_delay * (attempt + 1)
+        time.sleep(wait)
+    assert last_response is not None
+    last_response.raise_for_status()
+    return last_response
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--page", help="Capture one explicit WATV Media sermon page")
-    parser.add_argument("--limit", type=int, default=1, help="Number of listing items to process (default: 1)")
+    parser.add_argument("--limit", type=int, default=0, help="Number of listing items to process (default: 1 unless --all-pages is used)")
     parser.add_argument(
         "--yt-dlp-fallback",
         action="store_true",
@@ -730,6 +891,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--resume",
         action="store_true",
         help="Skip sermons whose four transcript files already exist",
+    )
+    parser.add_argument(
+        "--all-pages",
+        action="store_true",
+        help="Walk every paginated Sermon listing page (default processes only the first page)",
+    )
+    parser.add_argument(
+        "--page-delay",
+        type=float,
+        default=0.5,
+        help="Seconds between paginated listing requests (default: 0.5)",
+    )
+    parser.add_argument(
+        "--detail-delay",
+        type=float,
+        default=DEFAULT_DETAIL_DELAY,
+        help=f"Seconds between sermon detail requests (default: {DEFAULT_DETAIL_DELAY})",
     )
     parser.add_argument("--list-url", default=LIST_URL, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -741,17 +919,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         page = SermonPage(page_url, page_url.rsplit("/", 1)[-1].replace("-", " ").title(), "", "")
         pages = [page]
     else:
-        listing_html = _fetch_listing(session, args.list_url)
-        pages = discover_sermon_pages(listing_html, listing_url=args.list_url, limit=max(1, args.limit))
+        if args.all_pages:
+            pages = discover_all_sermon_pages(
+                session,
+                listing_url=args.list_url,
+                page_delay=args.page_delay,
+            )
+            if args.limit:
+                pages = pages[: args.limit]
+        else:
+            listing_html = _fetch_listing(session, args.list_url)
+            pages = discover_sermon_pages(listing_html, listing_url=args.list_url, limit=max(1, args.limit))
+        # WATV sets pagination/session cookies while serving the listing.  The
+        # older detail endpoints intermittently return 400 when those cookies
+        # are replayed, although the same public URLs work without them.
+        session.cookies.clear()
     if not pages:
         print(json.dumps({"ok": False, "error": "No sermon pages found"}))
         return 1
 
     results: list[dict[str, Any]] = []
     for page in pages:
+        detail_session = _watv_session()
         try:
-            response = session.get(page.page_url, timeout=DEFAULT_TIMEOUT)
-            response.raise_for_status()
+            response = _get_with_retries(detail_session, page.page_url)
             resolved = resolve_sermon_page(page, response.text)
             if not resolved.video_id:
                 raise RuntimeError(f"No YouTube video found on {resolved.page_url}")
@@ -759,31 +950,48 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.resume:
                 matching_suffix = find_existing_transcript_suffix(resolved)
             if args.resume and matching_suffix is not None:
-                results.append(
-                    {
-                        "ok": True,
-                        "skipped": True,
-                        "page_url": resolved.page_url,
-                        "title": resolved.title,
-                        "youtube_url": resolved.youtube_url,
-                        "video_id": resolved.video_id,
-                        "filename_suffix": matching_suffix,
-                    }
-                )
-                continue
-            results.append(
-                {
+                result = {
                     "ok": True,
-                    **capture_sermon(
-                        page,
-                        session=session,
-                        allow_ytdlp_fallback=args.yt_dlp_fallback,
-                        resolved_page=resolved,
-                    ),
+                    "skipped": True,
+                    "page_url": resolved.page_url,
+                    "title": resolved.title,
+                    "youtube_url": resolved.youtube_url,
+                    "video_id": resolved.video_id,
+                    "filename_suffix": matching_suffix,
                 }
-            )
+                results.append(result)
+                print(json.dumps({"status": "skipped", **result}, ensure_ascii=False), flush=True)
+                continue
+            if existing_whisper_set_matches(resolved):
+                result = {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "whisper_archive_exists",
+                    "page_url": resolved.page_url,
+                    "title": resolved.title,
+                    "youtube_url": resolved.youtube_url,
+                    "video_id": resolved.video_id,
+                }
+                results.append(result)
+                print(json.dumps({"status": "skipped_whisper", **result}, ensure_ascii=False), flush=True)
+                continue
+            result = {
+                "ok": True,
+                **capture_sermon(
+                    page,
+                    session=detail_session,
+                    allow_ytdlp_fallback=args.yt_dlp_fallback,
+                    resolved_page=resolved,
+                ),
+            }
+            results.append(result)
+            print(json.dumps({"status": "captured", **result}, ensure_ascii=False), flush=True)
         except Exception as error:
-            results.append({"ok": False, "page_url": page.page_url, "title": page.title, "error": str(error)})
+            result = {"ok": False, "page_url": page.page_url, "title": page.title, "error": str(error)}
+            results.append(result)
+            print(json.dumps({"status": "failed", **result}, ensure_ascii=False), flush=True)
+        if args.detail_delay > 0 and page is not pages[-1]:
+            time.sleep(args.detail_delay)
     report = {
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "listing_url": args.list_url,
@@ -792,6 +1000,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "skipped_existing_items": sum(1 for item in results if item.get("skipped")),
         "available_items_including_existing": sum(1 for item in results if item.get("ok")),
         "unavailable_items": sum(1 for item in results if not item.get("ok")),
+        "verified_no_public_caption_items": sum(
+            1
+            for item in results
+            if not item.get("ok") and "No public captions for" in str(item.get("error", ""))
+        ),
+        "youtube_probe_blocked_items": sum(
+            1
+            for item in results
+            if not item.get("ok") and "YouTube caption probe blocked for" in str(item.get("error", ""))
+        ),
         "caption_policy": "YouTube public English first, Korean second; no media download",
         "results": results,
     }

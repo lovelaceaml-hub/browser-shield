@@ -428,6 +428,22 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   archive pairs with no must-fix findings. Section 1 reboot/review gate remains
   open; crawler files were not deleted.
 
+- 2026-08-12 · WATV Media full Sermon catalog continuation · Codex lane (frontier/high):
+  verified the live paginated Sermon listing at 551 units and wrote the resumable
+  `WATV_Media_Sermon_Catalog_551.json` manifest to the canonical Drive folder. Updated the
+  caption and Whisper tools to walk all listing pages, use fresh detail sessions (WATV adds a
+  unique cookie per detail page and eventually returns HTTP 400 when one session accumulates
+  them), retry detail requests, and support Whisper page offsets. YouTube began returning its
+  IP-rate-limit response during the 551-item caption probe, so the checkpoint report leaves 499
+  entries explicitly unresolved rather than calling them captionless. The first unresolved
+  sermon, “The Shout of Joshua,” completed through temporary-audio local Whisper and now has a
+  four-file evidence set plus polished Markdown/Word output. Three additional unresolved entries
+  were then completed through the same resumable Whisper path (caption availability remains
+  unverified while YouTube is rate-limiting probes), bringing the fallback total to 21
+  and the polished manuscript total to 52. Focused checks: 9 transcript tests, 4 Whisper tests,
+  and Python syntax compilation. Section 1 reboot/review gate remains open;
+  `packages/core/src/crawler/` was not deleted or modified.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

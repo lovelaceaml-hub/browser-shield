@@ -41,6 +41,53 @@ def test_discovers_listing_items_in_order() -> None:
     assert pages[0].title == "First Sermon"
 
 
+def test_discover_all_sermon_pages_walks_until_empty_page() -> None:
+    class FakeResponse:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        def get(self, url: str, **kwargs: object) -> FakeResponse:
+            self.calls.append(("GET", url))
+            return FakeResponse('<a href="/en/media/one">One</a>')
+
+        def post(self, url: str, data: object, **kwargs: object) -> FakeResponse:
+            self.calls.append(("POST", data))
+            page = data["PAGE"]  # type: ignore[index]
+            if page == "2":
+                return FakeResponse('<a href="/en/media/two">Two</a>')
+            return FakeResponse("")
+
+    session = FakeSession()
+    pages = transcripts.discover_all_sermon_pages(session, page_delay=0)
+    assert [page.title for page in pages] == ["One", "Two"]
+    assert session.calls == [
+        ("GET", transcripts.LIST_URL),
+        ("POST", {
+            "WATV_MEDIA_GB": "1",
+            "CATEGORY1_CD": "",
+            "CATEGORY_CD": "",
+            "SEARCH_TERM": "",
+            "PAGE": "2",
+            "AUDIO_YN": "",
+        }),
+        ("POST", {
+            "WATV_MEDIA_GB": "1",
+            "CATEGORY1_CD": "",
+            "CATEGORY_CD": "",
+            "SEARCH_TERM": "",
+            "PAGE": "3",
+            "AUDIO_YN": "",
+        }),
+    ]
+
+
 def test_parse_vtt_normalizes_timestamps_and_duplicates() -> None:
     vtt = """WEBVTT
 
@@ -168,6 +215,40 @@ def test_resume_finds_duplicate_title_video_id_suffix() -> None:
             assert transcripts.existing_transcript_set_matches(second, " - BBBBBB22222")
             assert not transcripts.existing_transcript_set_matches(second, "")
             assert transcripts.find_existing_transcript_suffix(second) == " - BBBBBB22222"
+        finally:
+            if old_root is None:
+                os.environ.pop("BROWSER_SHIELD_OUTPUT_ROOT", None)
+            else:
+                os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = old_root
+
+
+def test_existing_whisper_set_matches_exact_identity() -> None:
+    page = transcripts.SermonPage(
+        "https://watvmedia.org/en/media/whisper-sermon",
+        "Whisper Sermon",
+        "https://www.youtube.com/watch?v=WHISPER123",
+        "WHISPER123",
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        old_root = os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT")
+        os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = directory
+        try:
+            output = Path(directory) / "watvmedia.org"
+            output.mkdir(parents=True, exist_ok=True)
+            for suffix in ("Timestamped.md", "Clean Reading.md", "Timestamped.docx", "Clean Reading.docx"):
+                path = output / f"Whisper_Sermon_-_Whisper_Local_-_{suffix.replace(' ', '_')}"
+                path.write_text(
+                    f"{page.page_url}\n{page.youtube_url}\n",
+                    encoding="utf-8",
+                )
+            assert transcripts.existing_whisper_set_matches(page)
+            other = transcripts.SermonPage(
+                page.page_url,
+                page.title,
+                "https://www.youtube.com/watch?v=OTHER123",
+                "OTHER123",
+            )
+            assert not transcripts.existing_whisper_set_matches(other)
         finally:
             if old_root is None:
                 os.environ.pop("BROWSER_SHIELD_OUTPUT_ROOT", None)

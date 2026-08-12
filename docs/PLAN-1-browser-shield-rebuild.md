@@ -424,7 +424,8 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   recover temporary YouTube 403 failures; all 17 fallback sets completed. Validation: 11 manuscript tests, 3
   Whisper tests, 7 transcript tests, Python syntax checks, all 48 end-to-end manuscript checks,
   representative caption/Whisper DOCX render inspection, and the full extension suite (`npm test`:
-  69 tests passed). Section 1 reboot/review gate remains
+  69 tests passed). Independent `archive_review` confirmed the ordered-token guard and all 48
+  archive pairs with no must-fix findings. Section 1 reboot/review gate remains
   open; crawler files were not deleted.
 
 ## Overall acceptance

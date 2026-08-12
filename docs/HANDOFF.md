@@ -34,6 +34,14 @@ and retries. `watv.org` truth and faith-life run through a single job to preserv
 host limit. JavaScript-only watvmedia pages beyond the static/sitemap-backed material remain
 deferred to the planned browser-tab workflow.
 
+## WATV Media sermon transcripts
+
+- Tool: `tools/watvmedia_transcripts.py`
+- Source order: public YouTube captions first (English, then Korean); no sermon video or audio is downloaded for this path.
+- The first Sermon listing snapshot exposed 48 sermon pages. 31 have a complete four-file transcript set (timestamped Markdown + Word and clean-reading Markdown + Word), including [Faith and God’s Will — clean reading Word](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield/watvmedia.org/Faith_and_God%E2%80%99s_Will_-_YouTube_Captions_-_Clean_Reading.docx).
+- The batch report is [WATV Media Sermon YouTube Caption Batch Report](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield/watvmedia.org/WATV_Media_Sermon_YouTube_Caption_Batch_Report.json). 17 pages reported no usable public English/Korean caption track; they remain candidates for the later caption-only yt-dlp retry or Whisper fallback.
+- Focused verification: 6 offline transcript tests passed; the first live output was reopened from both Markdown and Word and contained the sermon text through the conclusion.
+
 ## Verification
 
 Run the standalone tests with:

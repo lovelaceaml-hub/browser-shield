@@ -387,6 +387,17 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
   whose source titles exceeded Word's 255-character metadata constraint; all 20 focused tests
   passed.
 
+- 2026-08-11 · Emergency WATV Media sermon transcripts · Codex lane (frontier/high): added
+  `tools/watvmedia_transcripts.py` with a caption-first YouTube path, clean page-title and
+  video-ID extraction, resumable listing processing, timestamped + clean-reading Markdown
+  and Word outputs, and a Drive batch report. The first Sermon listing snapshot exposed 48
+  pages; 31 produced complete four-file transcript sets (the first is “Faith and God’s Will,”
+  744 normalized English caption segments) and 17 had no usable public English/Korean
+  caption track. No video/audio was downloaded. Six focused offline tests passed and the
+  first live Markdown/Word files were reopened successfully. Resume now validates the exact
+  page and video identity before skipping; this emergency transcript work does not open the
+  Section 2 gate, and Section 1 reboot and review status remain pending.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in

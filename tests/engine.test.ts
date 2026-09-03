@@ -3,6 +3,7 @@ import { matchesDomainPattern, resolveEffectivePolicy } from "../packages/settin
 import { DEFAULT_STORAGE_DATA, StorageSchema } from "../packages/settings/src/schema.js";
 import { cleanUrl } from "../packages/core/src/tracking.js";
 import { unwrapExitUrl } from "../packages/core/src/redirect.js";
+import { isYouTubeAdActive, handleYouTubeVideoPlayback } from "../packages/core/src/site-adapters/youtube.js";
 
 describe("Domain Matcher & Settings Inheritance", () => {
   it("matches exact hostnames and wildcards correctly", () => {
@@ -71,3 +72,73 @@ describe("Pattern Redirect & Exit Link Unwrapper", () => {
     expect(unwrapExitUrl(normalUrl)).toBe(normalUrl);
   });
 });
+
+describe("YouTube Site Adapter Ad & Video Playback", () => {
+  it("does not treat static .video-ads DOM container as active ad", () => {
+    const mockDoc = {
+      querySelector: (selector: string) => {
+        if (selector === "#movie_player, .html5-video-player") {
+          return { classList: { contains: () => false } };
+        }
+        if (selector === ".video-ads") {
+          return {}; // Static container present on all YouTube pages
+        }
+        return null;
+      }
+    } as unknown as Document;
+
+    expect(isYouTubeAdActive(mockDoc)).toBe(false);
+  });
+
+  it("detects active ad when .ad-showing class is present", () => {
+    const mockDoc = {
+      querySelector: (selector: string) => {
+        if (selector === "#movie_player, .html5-video-player") {
+          return { classList: { contains: (cls: string) => cls === "ad-showing" } };
+        }
+        return null;
+      }
+    } as unknown as Document;
+
+    expect(isYouTubeAdActive(mockDoc)).toBe(true);
+  });
+
+  it("recovers normal video speed and audio if stuck at 16x speed", () => {
+    const video = { playbackRate: 16.0, muted: true };
+    const mockDoc = {
+      querySelector: (selector: string) => {
+        if (selector === ".html5-main-video") return video;
+        if (selector === "#movie_player, .html5-video-player") {
+          return { classList: { contains: () => false } };
+        }
+        return null;
+      }
+    } as unknown as Document;
+
+    handleYouTubeVideoPlayback(mockDoc);
+
+    expect(video.playbackRate).toBe(1.0);
+    expect(video.muted).toBe(false);
+  });
+
+  it("restores normal video speed and audio after ad finishes", () => {
+    const video = { playbackRate: 16.0, muted: true };
+    const wasAdActiveRef = { current: true };
+    const mockDoc = {
+      querySelector: (selector: string) => {
+        if (selector === ".html5-main-video") return video;
+        if (selector === "#movie_player, .html5-video-player") {
+          return { classList: { contains: () => false } };
+        }
+        return null;
+      }
+    } as unknown as Document;
+
+    handleYouTubeVideoPlayback(mockDoc, wasAdActiveRef);
+
+    expect(video.playbackRate).toBe(1.0);
+    expect(video.muted).toBe(false);
+    expect(wasAdActiveRef.current).toBe(false);
+  });
+});
+

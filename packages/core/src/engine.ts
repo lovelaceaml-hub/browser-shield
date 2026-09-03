@@ -29,16 +29,16 @@ export async function bootstrapEngine(): Promise<void> {
   // Boot privacy defenses globally
   enablePrivacySuite();
 
-  // Boot site-specific adapters
-  if (currentHost.includes("youtube.com")) enableYouTubeAdapter();
-  if (currentHost.includes("instagram.com")) enableInstagramAdapter();
-  if (currentHost.includes("reddit.com")) enableRedditAdapter();
-
   // If extension is disabled for this domain, exit early
   if (!policy.extensionEnabled) {
     console.log(`[Browser Shield] Disabled on ${policy.domain}`);
     return;
   }
+
+  // Boot site-specific adapters
+  if (currentHost.includes("youtube.com")) enableYouTubeAdapter();
+  if (currentHost.includes("instagram.com")) enableInstagramAdapter();
+  if (currentHost.includes("reddit.com")) enableRedditAdapter();
 
   console.log(`[Browser Shield] Active policy on ${policy.domain}:`, policy.settings);
 

@@ -4,6 +4,7 @@ Personal, privacy-first web-behavior correction extension and Mac app for Safari
 
 ## Quick links
 
+- [AGENTS.md](AGENTS.md): the runtime-neutral project contract every writer reads first
 - **Rebuild Plan (canonical):** [docs/PLAN-1-browser-shield-rebuild.md](file:///Users/anthony/Projects/browser-shield/docs/PLAN-1-browser-shield-rebuild.md)
 - **Handoff:** [docs/HANDOFF.md](file:///Users/anthony/Projects/browser-shield/docs/HANDOFF.md)
 - **Spec Document (stale, pre-rebuild):** [docs/SPEC-BROWSER-SHIELD.md](file:///Users/anthony/Projects/browser-shield/docs/SPEC-BROWSER-SHIELD.md)

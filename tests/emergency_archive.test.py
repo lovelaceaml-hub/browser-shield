@@ -9,6 +9,7 @@ Run directly with Python 3.13; no live network is used::
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -684,6 +685,501 @@ class EmergencyArchiveTests(unittest.TestCase):
             self.assertEqual(second.counts("example")["pending"], 1)
             self.assertEqual(second.counts("example")["running"], 0)
             second.close()
+
+    def test_lock_contention_skips_cleanly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db_path = root / "checkpoint.sqlite3"
+            lock_path = root / "checkpoint.sqlite3.lock"
+            heartbeat_path = root / "heartbeats.jsonl"
+
+            first_lock = ARCHIVE.ProcessLock(lock_path)
+            self.assertTrue(first_lock.acquire())
+            try:
+                code = ARCHIVE.main(
+                    [
+                        "--site",
+                        "churchofgod.wiki",
+                        "--refresh-docx",
+                        "--db",
+                        str(db_path),
+                        "--lock-path",
+                        str(lock_path),
+                        "--lock-timeout",
+                        "0.05",
+                        "--heartbeat-file",
+                        str(heartbeat_path),
+                        "--report-dir",
+                        str(root / "reports"),
+                    ]
+                )
+                self.assertEqual(code, 0)
+                self.assertTrue(heartbeat_path.is_file())
+                lines = heartbeat_path.read_text(encoding="utf-8").strip().splitlines()
+                self.assertEqual(len(lines), 1)
+                heartbeat = json.loads(lines[0])
+                self.assertEqual(heartbeat["job"], "browser-shield-refresh-churchofgod-wiki")
+                self.assertFalse(heartbeat["ok"])
+                self.assertIn("skipped: another archive run in progress", heartbeat["detail"])
+            finally:
+                first_lock.release()
+
+    def test_heartbeat_on_success_crash_and_skip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db_path = root / "checkpoint.sqlite3"
+            lock_path = root / "checkpoint.sqlite3.lock"
+            heartbeat_path = root / "heartbeats.jsonl"
+            reports_dir = root / "reports"
+
+            # 1. Success heartbeat
+            class DummySuccessfulRunner:
+                def __init__(self, *_args, **_kwargs):
+                    self.last_report = None
+
+                def run_site(self, site_key, **_kwargs):
+                    return {
+                        "site": site_key,
+                        "slug": "dummy",
+                        "status": "complete",
+                        "discovered": 5,
+                        "archived": 5,
+                        "failed": 0,
+                        "pending": 0,
+                    }
+
+            with patch.object(ARCHIVE, "ArchiveRunner", DummySuccessfulRunner):
+                code = ARCHIVE.main(
+                    [
+                        "--site",
+                        "ahnsahnghong.com",
+                        "--discover",
+                        "--db",
+                        str(db_path),
+                        "--lock-path",
+                        str(lock_path),
+                        "--heartbeat-file",
+                        str(heartbeat_path),
+                        "--report-dir",
+                        str(reports_dir),
+                        "--job-name",
+                        "browser-shield-test-success",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            lines = heartbeat_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(lines), 1)
+            hb_success = json.loads(lines[0])
+            self.assertEqual(hb_success["job"], "browser-shield-test-success")
+            self.assertTrue(hb_success["ok"])
+            self.assertTrue(hb_success["ts"].endswith("Z"))
+            self.assertIn("archived: 5", hb_success["detail"])
+
+            # 2. Crash heartbeat
+            class CrashingRunner:
+                def __init__(self, *_args, **_kwargs):
+                    raise RuntimeError("simulated fatal crash in engine")
+
+            with patch.object(ARCHIVE, "ArchiveRunner", CrashingRunner):
+                code = ARCHIVE.main(
+                    [
+                        "--site",
+                        "ahnsahnghong.com",
+                        "--discover",
+                        "--db",
+                        str(db_path),
+                        "--lock-path",
+                        str(lock_path),
+                        "--heartbeat-file",
+                        str(heartbeat_path),
+                        "--report-dir",
+                        str(reports_dir),
+                        "--job-name",
+                        "browser-shield-test-crash",
+                    ]
+                )
+            self.assertEqual(code, 1)
+            lines = heartbeat_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(lines), 2)
+            hb_crash = json.loads(lines[1])
+            self.assertEqual(hb_crash["job"], "browser-shield-test-crash")
+            self.assertFalse(hb_crash["ok"])
+            self.assertEqual(hb_crash["detail"], "crash: RuntimeError")
+            self.assertNotIn("simulated fatal crash in engine", lines[1])
+
+            # 3. Skip heartbeat on lock timeout
+            first_lock = ARCHIVE.ProcessLock(lock_path)
+            self.assertTrue(first_lock.acquire())
+            try:
+                code = ARCHIVE.main(
+                    [
+                        "--site",
+                        "ahnsahnghong.com",
+                        "--discover",
+                        "--db",
+                        str(db_path),
+                        "--lock-path",
+                        str(lock_path),
+                        "--heartbeat-file",
+                        str(heartbeat_path),
+                        "--report-dir",
+                        str(reports_dir),
+                        "--lock-timeout",
+                        "0.05",
+                        "--job-name",
+                        "browser-shield-test-skip",
+                    ]
+                )
+                self.assertEqual(code, 0)
+                lines = heartbeat_path.read_text(encoding="utf-8").strip().splitlines()
+                self.assertEqual(len(lines), 3)
+                hb_skip = json.loads(lines[2])
+                self.assertEqual(hb_skip["job"], "browser-shield-test-skip")
+                self.assertFalse(hb_skip["ok"])
+                self.assertIn("skipped: another archive run in progress", hb_skip["detail"])
+            finally:
+                first_lock.release()
+
+    def test_multi_site_run_continues_when_one_site_raises(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db_path = root / "checkpoint.sqlite3"
+            lock_path = root / "checkpoint.sqlite3.lock"
+            heartbeat_path = root / "heartbeats.jsonl"
+            reports_dir = root / "reports"
+
+            attempted_sites = []
+
+            class SelectiveCrashRunner:
+                def __init__(self, *_args, **_kwargs):
+                    self.last_report = None
+
+                def run_site(self, site_key, **_kwargs):
+                    attempted_sites.append(site_key)
+                    if site_key == "ahnsahnghong.com":
+                        raise RuntimeError("simulated transient failure on first site")
+                    return {
+                        "site": site_key,
+                        "slug": ARCHIVE.SITE_CONFIGS[site_key].slug,
+                        "status": "complete",
+                        "discovered": 4,
+                        "archived": 4,
+                        "failed": 0,
+                        "pending": 0,
+                    }
+
+            with patch.object(ARCHIVE, "ArchiveRunner", SelectiveCrashRunner):
+                code = ARCHIVE.main(
+                    [
+                        "--site",
+                        "ahnsahnghong.com",
+                        "--site",
+                        "watv.org/truth",
+                        "--discover",
+                        "--db",
+                        str(db_path),
+                        "--lock-path",
+                        str(lock_path),
+                        "--heartbeat-file",
+                        str(heartbeat_path),
+                        "--report-dir",
+                        str(reports_dir),
+                        "--job-name",
+                        "browser-shield-multi-test",
+                    ]
+                )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(attempted_sites, ["ahnsahnghong.com", "watv.org/truth"])
+
+            first_report_path = reports_dir / f"{ARCHIVE.SITE_CONFIGS['ahnsahnghong.com'].slug}.json"
+            second_report_path = reports_dir / f"{ARCHIVE.SITE_CONFIGS['watv.org/truth'].slug}.json"
+            self.assertTrue(first_report_path.is_file())
+            self.assertTrue(second_report_path.is_file())
+
+            first_report = json.loads(first_report_path.read_text(encoding="utf-8"))
+            second_report = json.loads(second_report_path.read_text(encoding="utf-8"))
+            self.assertEqual(first_report["status"], "failed")
+            self.assertEqual(second_report["status"], "complete")
+
+            lines = heartbeat_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(lines), 1)
+            hb = json.loads(lines[0])
+            self.assertEqual(hb["job"], "browser-shield-multi-test")
+            self.assertFalse(hb["ok"])
+            self.assertIn("archived: 4", hb["detail"])
+            self.assertIn("RuntimeError", hb["detail"])
+            self.assertNotIn("simulated transient failure on first site", lines[0])
+
+    def test_ledger_hit_skips_read_back_of_evicted_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            source_url = "https://watv.org/bible_word/grace"
+            stem = ARCHIVE._safe_stem("Grace", source_url)
+            markdown_path = site_dir / f"{stem}.md"
+            docx_path = site_dir / f"{stem}.docx"
+            content = (
+                "---\n"
+                'title: "Grace"\n'
+                f'url: "{source_url}"\n'
+                'domain: "watv.org"\n'
+                'captured_at: "2026-09-22T00:00:00Z"\n'
+                "---\n\n"
+                "# Grace\n\n"
+                "Content.\n"
+            )
+            markdown_path.write_text(content, encoding="utf-8")
+            docx_path.write_bytes(b"existing docx")
+            st = markdown_path.stat()
+
+            ledger_path = root / "rebuild-ledger.json"
+            ledger = ARCHIVE.RebuildLedger(ledger_path)
+            rel_path = f"watv.org-truth/{stem}.md"
+            ledger.record(rel_path, st.st_size, st.st_mtime, "test-sha256")
+
+            class LocalPaths:
+                def output_root(self):
+                    return root
+
+            def failing_read(*_args, **_kwargs):
+                err = OSError(11, "Resource deadlock avoided")
+                err.errno = 11
+                raise err
+
+            with patch.object(ARCHIVE, "article_from_markdown", side_effect=failing_read):
+                report = ARCHIVE.refresh_site_docx(
+                    "watv.org/truth",
+                    paths_module=LocalPaths(),
+                    ledger=ledger,
+                    deep_verify=False,
+                )
+
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["current"], 1)
+            self.assertEqual(report["refreshed"], 0)
+            self.assertEqual(report["failed"], 0)
+            self.assertEqual(report["evicted"], 0)
+
+    def test_changed_size_forces_re_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            source_url = "https://watv.org/bible_word/grace"
+            stem = ARCHIVE._safe_stem("Grace", source_url)
+            markdown_path = site_dir / f"{stem}.md"
+            docx_path = site_dir / f"{stem}.docx"
+            content = (
+                "---\n"
+                'title: "Grace"\n'
+                f'url: "{source_url}"\n'
+                'domain: "watv.org"\n'
+                'captured_at: "2026-09-22T00:00:00Z"\n'
+                "---\n\n"
+                "# Grace\n\n"
+                "Original content.\n"
+            )
+            markdown_path.write_text(content, encoding="utf-8")
+            docx_path.write_bytes(b"existing docx")
+            st = markdown_path.stat()
+
+            ledger_path = root / "rebuild-ledger.json"
+            ledger = ARCHIVE.RebuildLedger(ledger_path)
+            rel_path = f"watv.org-truth/{stem}.md"
+            ledger.record(rel_path, st.st_size - 10, st.st_mtime, "old-sha256")
+
+            read_calls = []
+            original_article_from_markdown = ARCHIVE.article_from_markdown
+
+            def tracked_article_from_markdown(path):
+                read_calls.append(path)
+                return original_article_from_markdown(path)
+
+            class LocalPaths:
+                def output_root(self):
+                    return root
+
+                def write_via_temp(self, slug, filename, writer):
+                    target = root / slug / filename
+                    temp_f = target.with_suffix(".tmp")
+                    writer(temp_f)
+                    temp_f.replace(target)
+                    return target
+
+            with patch.object(ARCHIVE, "article_from_markdown", side_effect=tracked_article_from_markdown):
+                report = ARCHIVE.refresh_site_docx(
+                    "watv.org/truth",
+                    paths_module=LocalPaths(),
+                    ledger=ledger,
+                    deep_verify=False,
+                )
+
+            self.assertEqual(len(read_calls), 1)
+            self.assertEqual(report["refreshed"], 1)
+            self.assertEqual(report["current"], 0)
+            self.assertEqual(report["failed"], 0)
+
+            updated_entries = ledger.load()
+            self.assertEqual(updated_entries[rel_path]["size"], st.st_size)
+
+    def test_deep_verify_re_reads_ledger_matched_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            source_url = "https://watv.org/bible_word/grace"
+            stem = ARCHIVE._safe_stem("Grace", source_url)
+            markdown_path = site_dir / f"{stem}.md"
+            docx_path = site_dir / f"{stem}.docx"
+            content = (
+                "---\n"
+                'title: "Grace"\n'
+                f'url: "{source_url}"\n'
+                'domain: "watv.org"\n'
+                'captured_at: "2026-09-22T00:00:00Z"\n'
+                "---\n\n"
+                "# Grace\n\n"
+                "Verified content.\n"
+            )
+            markdown_path.write_text(content, encoding="utf-8")
+            docx_path.write_bytes(b"existing docx")
+            st = markdown_path.stat()
+
+            ledger_path = root / "rebuild-ledger.json"
+            ledger = ARCHIVE.RebuildLedger(ledger_path)
+            rel_path = f"watv.org-truth/{stem}.md"
+            ledger.record(rel_path, st.st_size, st.st_mtime, "test-sha256")
+
+            read_calls = []
+            original_article_from_markdown = ARCHIVE.article_from_markdown
+
+            def tracked_article_from_markdown(path):
+                read_calls.append(path)
+                return original_article_from_markdown(path)
+
+            class LocalPaths:
+                def output_root(self):
+                    return root
+
+                def write_via_temp(self, slug, filename, writer):
+                    target = root / slug / filename
+                    temp_f = target.with_suffix(".tmp")
+                    writer(temp_f)
+                    temp_f.replace(target)
+                    return target
+
+            with patch.object(ARCHIVE, "article_from_markdown", side_effect=tracked_article_from_markdown):
+                report = ARCHIVE.refresh_site_docx(
+                    "watv.org/truth",
+                    paths_module=LocalPaths(),
+                    ledger=ledger,
+                    deep_verify=True,
+                )
+
+            self.assertEqual(len(read_calls), 1)
+            self.assertEqual(report["refreshed"], 1)
+            self.assertEqual(report["current"], 0)
+            self.assertEqual(report["failed"], 0)
+
+    def test_truncated_ledger_file_re_reads_everything_and_succeeds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            source_url = "https://watv.org/bible_word/grace"
+            stem = ARCHIVE._safe_stem("Grace", source_url)
+            markdown_path = site_dir / f"{stem}.md"
+            docx_path = site_dir / f"{stem}.docx"
+            content = (
+                "---\n"
+                'title: "Grace"\n'
+                f'url: "{source_url}"\n'
+                'domain: "watv.org"\n'
+                'captured_at: "2026-09-22T00:00:00Z"\n'
+                "---\n\n"
+                "# Grace\n\n"
+                "Truncated recovery content.\n"
+            )
+            markdown_path.write_text(content, encoding="utf-8")
+            docx_path.write_bytes(b"existing docx")
+
+            ledger_path = root / "rebuild-ledger.json"
+            ledger_path.write_text('{"watv.org-truth/' + stem + '.md": {"path": "corrupt', encoding="utf-8")
+
+            ledger = ARCHIVE.RebuildLedger(ledger_path)
+            read_calls = []
+            original_article_from_markdown = ARCHIVE.article_from_markdown
+
+            def tracked_article_from_markdown(path):
+                read_calls.append(path)
+                return original_article_from_markdown(path)
+
+            class LocalPaths:
+                def output_root(self):
+                    return root
+
+                def write_via_temp(self, slug, filename, writer):
+                    target = root / slug / filename
+                    temp_f = target.with_suffix(".tmp")
+                    writer(temp_f)
+                    temp_f.replace(target)
+                    return target
+
+            with patch.object(ARCHIVE, "article_from_markdown", side_effect=tracked_article_from_markdown):
+                report = ARCHIVE.refresh_site_docx(
+                    "watv.org/truth",
+                    paths_module=LocalPaths(),
+                    ledger=ledger,
+                    deep_verify=False,
+                )
+
+            self.assertTrue(ledger.had_corrupt_read)
+            self.assertEqual(len(read_calls), 1)
+            self.assertEqual(report["refreshed"], 1)
+            self.assertEqual(report["failed"], 0)
+            self.assertEqual(report["status"], "complete")
+            self.assertTrue(any("unparseable or corrupt" in note for note in report["notes"]))
+
+            rewritten_ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            rel_path = f"watv.org-truth/{stem}.md"
+            self.assertIn(rel_path, rewritten_ledger)
+            self.assertEqual(rewritten_ledger[rel_path]["size"], markdown_path.stat().st_size)
+
+    def test_uncached_capture_errno11_counted_in_notes_not_failed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            site_dir = root / "watv.org-truth"
+            site_dir.mkdir()
+            stem = "evicted-article-123"
+            markdown_path = site_dir / f"{stem}.md"
+            markdown_path.write_bytes(b"dataless-placeholder")
+
+            ledger_path = root / "rebuild-ledger.json"
+            ledger = ARCHIVE.RebuildLedger(ledger_path)
+
+            def failing_read(*_args, **_kwargs):
+                err = OSError(11, "Resource deadlock avoided")
+                err.errno = 11
+                raise err
+
+            class LocalPaths:
+                def output_root(self):
+                    return root
+
+            with patch.object(ARCHIVE, "article_from_markdown", side_effect=failing_read):
+                report = ARCHIVE.refresh_site_docx(
+                    "watv.org/truth",
+                    paths_module=LocalPaths(),
+                    ledger=ledger,
+                    deep_verify=False,
+                )
+
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["failed"], 0)
+            self.assertEqual(report["evicted"], 1)
+            self.assertTrue(any("needs download" in note for note in report["notes"]))
 
 
 if __name__ == "__main__":

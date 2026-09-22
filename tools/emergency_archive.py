@@ -45,6 +45,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+import errno
+import fcntl
 import requests
 
 
@@ -55,6 +57,14 @@ DEFAULT_RETRIES = 3
 DEFAULT_MIN_HOST_DELAY = 2.0
 DEFAULT_JITTER = 0.35
 DOCX_CORE_TITLE_LIMIT = 240
+DEFAULT_LOCK_TIMEOUT = 1800.0
+DEFAULT_SQLITE_BUSY_TIMEOUT = 60.0
+DEFAULT_LEDGER_PATH = Path(
+    "/Users/anthony/Library/Application Support/Browser Shield/rebuild-ledger.json"
+)
+DEFAULT_HEARTBEAT_PATH = Path(
+    "/Users/anthony/Automation/heartbeats.jsonl"
+)
 RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 NON_HTML_SUFFIXES = frozenset(
     {
@@ -92,6 +102,202 @@ NON_HTML_SUFFIXES = frozenset(
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def default_ledger_path() -> Path:
+    configured = os.environ.get("BROWSER_SHIELD_REBUILD_LEDGER")
+    if configured:
+        return Path(configured).expanduser()
+    if os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT"):
+        return Path(os.environ["BROWSER_SHIELD_OUTPUT_ROOT"]) / "rebuild-ledger.json"
+    return DEFAULT_LEDGER_PATH
+
+
+def default_heartbeat_path() -> Path:
+    configured = os.environ.get("BROWSER_SHIELD_HEARTBEAT_FILE")
+    if configured:
+        return Path(configured).expanduser()
+    if os.environ.get("BROWSER_SHIELD_OUTPUT_ROOT"):
+        return Path(os.environ["BROWSER_SHIELD_OUTPUT_ROOT"]) / "heartbeats.jsonl"
+    return DEFAULT_HEARTBEAT_PATH
+
+
+class LockTimeoutError(RuntimeError):
+    """Raised when an exclusive process lock cannot be acquired within the timeout."""
+
+
+class ProcessLock:
+    """Exclusive flock-based process lock beside the database."""
+
+    def __init__(
+        self,
+        lock_path: Path,
+        timeout: float = DEFAULT_LOCK_TIMEOUT,
+        poll_interval: float = 0.5,
+        sleeper: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.lock_path = Path(lock_path).expanduser()
+        self.timeout = max(0.0, float(timeout))
+        self.poll_interval = max(0.01, float(poll_interval))
+        self.sleeper = sleeper
+        self.clock = clock
+        self._fd: int | None = None
+
+    def acquire(self) -> bool:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+        start = self.clock()
+        while True:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except (BlockingIOError, OSError):
+                pass
+            elapsed = self.clock() - start
+            if elapsed >= self.timeout:
+                return False
+            remaining = self.timeout - elapsed
+            self.sleeper(min(self.poll_interval, remaining))
+
+    def release(self) -> None:
+        if self._fd is not None:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+    def __enter__(self) -> ProcessLock:
+        if not self.acquire():
+            raise LockTimeoutError("skipped: another archive run in progress")
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.release()
+
+
+class RebuildLedger:
+    """Crash-resilient, atomic rebuild ledger outside the Drive folder."""
+
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path).expanduser() if path is not None else default_ledger_path()
+        self.had_corrupt_read: bool = False
+
+    def load(self) -> dict[str, dict[str, Any]]:
+        """Read the ledger from disk, returning an empty dict if missing or unparseable."""
+        if not self.path.is_file():
+            return {}
+        try:
+            content = self.path.read_text(encoding="utf-8")
+            if not content.strip():
+                return {}
+            data = json.loads(content)
+            if isinstance(data, dict):
+                if "entries" in data and isinstance(data["entries"], dict):
+                    return data["entries"]
+                return data
+            LOGGER.warning("Rebuild ledger %s is not a dictionary; treating as empty", self.path)
+            self.had_corrupt_read = True
+            return {}
+        except Exception as exc:
+            LOGGER.warning("Could not parse rebuild ledger %s: %s; treating as empty", self.path, exc)
+            self.had_corrupt_read = True
+            return {}
+
+    def is_current(self, rel_path: str, st: os.stat_result, current_entries: dict[str, Any] | None = None) -> bool:
+        """Check if a capture matches its ledger entry without reading the file."""
+        entries = current_entries if current_entries is not None else self.load()
+        entry = entries.get(rel_path)
+        if not entry or not isinstance(entry, dict):
+            return False
+        try:
+            size_match = int(entry.get("size", -1)) == st.st_size
+            mtime_match = abs(float(entry.get("mtime", 0.0)) - st.st_mtime) < 1e-4
+            return size_match and mtime_match
+        except (TypeError, ValueError):
+            return False
+
+    def record(
+        self,
+        rel_path: str,
+        size: int,
+        mtime: float,
+        sha256: str,
+        rebuilt_at: str | None = None,
+    ) -> None:
+        """Atomically record a rebuilt capture, re-reading the ledger immediately before writing."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        entries = self.load()
+        entries[rel_path] = {
+            "path": rel_path,
+            "size": int(size),
+            "mtime": float(mtime),
+            "sha256": str(sha256),
+            "rebuilt_at": rebuilt_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        temp_file = self.path.with_name(f".{self.path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+        try:
+            with open(temp_file, "w", encoding="utf-8") as f:
+                json.dump(entries, f, indent=2, ensure_ascii=False)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_file, self.path)
+        finally:
+            if temp_file.exists():
+                try:
+                    temp_file.unlink()
+                except OSError:
+                    pass
+
+
+def infer_job_name(args: argparse.Namespace, site_keys: Sequence[str]) -> str:
+    if getattr(args, "job_name", None):
+        name = str(args.job_name).strip()
+        return name if name.startswith("browser-shield-") else f"browser-shield-{name}"
+    if getattr(args, "refresh_docx", False):
+        if getattr(args, "all", False):
+            return "browser-shield-refresh-archive"
+        if len(site_keys) == 1 and site_keys[0] == "watv.org/truth":
+            return "browser-shield-refresh-watv-truth"
+        slug = site_keys[0].replace("/", "-").replace(".", "-") if site_keys else "refresh"
+        return f"browser-shield-refresh-{slug}"
+    if any("watv.org" in key for key in site_keys):
+        return "browser-shield-watv-emergency-archive"
+    if getattr(args, "all", False):
+        return "browser-shield-emergency-archive-all"
+    slug = site_keys[0].replace("/", "-").replace(".", "-") if site_keys else "archive"
+    return f"browser-shield-{slug}-emergency-archive"
+
+
+def write_heartbeat(
+    job_name: str,
+    ok: bool,
+    detail: str,
+    *,
+    heartbeat_path: Path | None = None,
+) -> Path | None:
+    target = (heartbeat_path or default_heartbeat_path()).expanduser()
+    payload = {
+        "job": job_name,
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ok": bool(ok),
+        "detail": str(detail),
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            f.flush()
+        return target
+    except OSError as exc:
+        LOGGER.warning("Could not write heartbeat to %s: %s", target, exc)
+        return None
 
 
 def canonical_url(value: str) -> str:
@@ -784,13 +990,14 @@ def resolve_site_key(value: str) -> str:
 class ArchiveStore:
     """SQLite WAL checkpoint and last-write manifest."""
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, timeout: float = DEFAULT_SQLITE_BUSY_TIMEOUT):
         self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path)
+        self.conn = sqlite3.connect(self.path, timeout=timeout)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
         self.conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS items (
@@ -1314,34 +1521,83 @@ def _copy_file_atomically(source: Path, destination: Path) -> None:
             temporary.unlink()
 
 
-def refresh_site_docx(site_key: str, *, paths_module: Any, store: ArchiveStore | None = None) -> dict[str, Any]:
+def refresh_site_docx(
+    site_key: str,
+    *,
+    paths_module: Any,
+    store: ArchiveStore | None = None,
+    ledger: RebuildLedger | None = None,
+    deep_verify: bool = False,
+) -> dict[str, Any]:
     """Regenerate only DOCX siblings from local Markdown captures."""
     key = resolve_site_key(site_key)
     config = SITE_CONFIGS[key]
     site_dir = paths_module.output_root() / config.slug
+    if ledger is None:
+        ledger = RebuildLedger()
+    current_ledger_entries = {} if deep_verify else ledger.load()
     report: dict[str, Any] = {
         "site": key,
         "slug": config.slug,
         "status": "complete",
         "offline": True,
         "refreshed": 0,
+        "current": 0,
         "renamed": 0,
+        "evicted": 0,
         "failed": 0,
         "files": [],
         "errors": [],
         "notes": [],
         "database": str(store.path) if store is not None else None,
     }
+    if ledger.had_corrupt_read:
+        report["notes"].append(f"Rebuild ledger at {ledger.path} was unparseable or corrupt; treated as empty.")
     markdown_files = sorted(site_dir.glob("*.md")) if site_dir.is_dir() else []
     if not markdown_files:
         report["notes"].append(f"No Markdown captures found under {site_dir}")
+    root_dir = paths_module.output_root()
     for markdown_path in markdown_files:
+        try:
+            rel_path = str(markdown_path.relative_to(root_dir))
+        except ValueError:
+            rel_path = f"{config.slug}/{markdown_path.name}"
+
+        try:
+            st = markdown_path.stat()
+        except OSError as exc:
+            if getattr(exc, "errno", None) == 11 or "resource deadlock avoided" in str(exc).lower():
+                report["evicted"] += 1
+                report["notes"].append(f"needs download (dataless Drive placeholder): {markdown_path.name}")
+                continue
+            report["failed"] += 1
+            report["errors"].append(f"{markdown_path}: {exc}")
+            continue
+
+        if not deep_verify and ledger.is_current(rel_path, st, current_ledger_entries):
+            report["current"] += 1
+            continue
+
         old_docx_path = markdown_path.with_suffix(".docx")
         new_docx_path = old_docx_path
         new_md_created = False
         new_docx_expected = False
         try:
             article = article_from_markdown(markdown_path)
+        except OSError as exc:
+            if getattr(exc, "errno", None) == 11 or "resource deadlock avoided" in str(exc).lower():
+                report["evicted"] += 1
+                report["notes"].append(f"needs download (dataless Drive placeholder): {markdown_path.name}")
+                continue
+            report["failed"] += 1
+            report["errors"].append(f"{markdown_path}: {exc}")
+            continue
+        except Exception as exc:
+            report["failed"] += 1
+            report["errors"].append(f"{markdown_path}: {exc}")
+            continue
+
+        try:
             if not article.url:
                 raise ValueError("capture has no source URL; refusing unsafe filename normalization")
             desired_stem = _safe_stem(article.title, article.url)
@@ -1397,6 +1653,15 @@ def refresh_site_docx(site_key: str, *, paths_module: Any, store: ArchiveStore |
                     old_docx_path.unlink()
                 except OSError as exc:
                     report["notes"].append(f"could not remove old DOCX after rename: {old_docx_path} ({exc})")
+
+            final_md = desired_md_path if new_md_created else markdown_path
+            try:
+                final_rel = str(final_md.relative_to(root_dir))
+            except ValueError:
+                final_rel = f"{config.slug}/{final_md.name}"
+            final_st = final_md.stat()
+            final_sha = hashlib.sha256(final_md.read_bytes()).hexdigest()
+            ledger.record(final_rel, final_st.st_size, final_st.st_mtime, final_sha)
 
             report["refreshed"] += 1
             if renamed:
@@ -1454,12 +1719,14 @@ class ArchiveRunner:
         robots: RobotsChecker | None = None,
         paths_module: Any,
         max_attempts: int = DEFAULT_RETRIES + 1,
+        ledger: RebuildLedger | None = None,
     ):
         self.store = store
         self.client = client or HttpClient(retries=max(0, max_attempts - 1))
         self.robots = robots or RobotsChecker(self.client)
         self.paths_module = paths_module
         self.max_attempts = max(1, int(max_attempts))
+        self.ledger = ledger
         self.last_report: dict[str, Any] | None = None
 
     def run_site(self, site_key: str, *, limit: int | None = None, discover_only: bool = False) -> dict[str, Any]:
@@ -1499,6 +1766,17 @@ class ArchiveRunner:
                     article = extract_article(page)
                     md_path, docx_path = write_article_outputs(article, config.slug, paths_module=self.paths_module)
                     self.store.record_success(key, url, article.title, article.captured_at, md_path, docx_path)
+                    if self.ledger is not None:
+                        try:
+                            rel_md = str(md_path.relative_to(self.paths_module.output_root()))
+                        except ValueError:
+                            rel_md = f"{config.slug}/{md_path.name}"
+                        try:
+                            st_md = md_path.stat()
+                            sha_md = hashlib.sha256(md_path.read_bytes()).hexdigest()
+                            self.ledger.record(rel_md, st_md.st_size, st_md.st_mtime, sha_md)
+                        except Exception as ledger_exc:
+                            LOGGER.warning("Could not record newly captured item in ledger: %s", ledger_exc)
                 except Exception as exc:  # per-item failure must not abandon a long archive
                     terminal = attempts >= self.max_attempts
                     self.store.record_failure(key, url, str(exc), terminal=terminal)
@@ -1593,6 +1871,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--discover", action="store_true", help="Discover and checkpoint URLs only; do not download articles")
     parser.add_argument("--archive", action="store_true", help="Discover and archive pages (the default; explicit for scripts)")
     parser.add_argument("--refresh-docx", action="store_true", help="Offline: regenerate DOCX siblings from existing Markdown captures")
+    parser.add_argument("--deep-verify", action="store_true", help="Ignore rebuild ledger and re-read all captures")
+    parser.add_argument("--ledger-path", type=Path, default=None, help="Path to rebuild ledger JSON")
+    parser.add_argument("--lock-timeout", type=float, default=DEFAULT_LOCK_TIMEOUT, help="Seconds to wait for exclusive process lock before skipping")
+    parser.add_argument("--lock-path", type=Path, default=None, help="Path to exclusive process lock file")
+    parser.add_argument("--heartbeat-file", type=Path, default=None, help="Path to heartbeats JSONL file")
+    parser.add_argument("--job-name", type=str, default=None, help="Explicit heartbeat job identifier")
     parser.add_argument("--db", type=Path, default=default_database_path(), help="SQLite checkpoint path")
     parser.add_argument("--limit", type=int, default=None, help="Process at most this many pending pages per site; repeat with the same DB to resume")
     parser.add_argument("--max-attempts", type=int, default=DEFAULT_RETRIES + 1, help="Attempts per page including the first request")
@@ -1617,84 +1901,158 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    # Import the trusted writer only after argument validation.  This keeps
-    # ``--help`` and deterministic tests independent of daemon startup.
-    daemon_dir = Path(__file__).resolve().parents[1] / "apps" / "helper-daemon"
-    sys.path.insert(0, str(daemon_dir))
-    import paths as paths_module
 
-    report_dir = (args.report_dir or (args.db.parent / "reports")).expanduser()
-    if args.refresh_docx:
-        overall_failed = False
-        refresh_store = ArchiveStore(args.db)
-        try:
-            for key in site_keys:
-                report = refresh_site_docx(key, paths_module=paths_module, store=refresh_store)
-                if report["failed"]:
-                    overall_failed = True
-                try:
-                    report_path = write_report_file(report_dir, key, report)
-                except OSError as exc:
-                    overall_failed = True
-                    LOGGER.error("could not write offline report for %s: %s", key, exc)
-                    report_path = None
-                print(json.dumps({**report, "report_path": str(report_path) if report_path else None}, ensure_ascii=False), flush=True)
-        finally:
-            refresh_store.close()
-        return 1 if overall_failed else 0
+    job_name = infer_job_name(args, site_keys)
+    heartbeat_path = args.heartbeat_file or default_heartbeat_path()
 
-    limiter = HostRateLimiter(args.min_host_delay, args.jitter)
-    client = HttpClient(limiter=limiter, retries=max(0, args.max_attempts - 1))
-    robots = RobotsChecker(client)
-    store = ArchiveStore(args.db)
-    report_dir.mkdir(parents=True, exist_ok=True)
-
-    overall_failed = False
     try:
-        runner = ArchiveRunner(store, client=client, robots=robots, paths_module=paths_module, max_attempts=args.max_attempts)
-        for key in site_keys:
+        lock_path = args.lock_path or (args.db.parent / f"{args.db.name}.lock")
+        lock = ProcessLock(lock_path, timeout=args.lock_timeout)
+        ledger = RebuildLedger(args.ledger_path or default_ledger_path())
+        with lock:
+            daemon_dir = Path(__file__).resolve().parents[1] / "apps" / "helper-daemon"
+            sys.path.insert(0, str(daemon_dir))
+            import paths as paths_module
+
+            report_dir = (args.report_dir or (args.db.parent / "reports")).expanduser()
+            overall_failed = False
+            all_reports: list[dict[str, Any]] = []
+
+            if args.refresh_docx:
+                refresh_store = ArchiveStore(args.db)
+                try:
+                    for key in site_keys:
+                        report = refresh_site_docx(
+                            key,
+                            paths_module=paths_module,
+                            store=refresh_store,
+                            ledger=ledger,
+                            deep_verify=args.deep_verify,
+                        )
+                        all_reports.append(report)
+                        if report["failed"]:
+                            overall_failed = True
+                        try:
+                            report_path = write_report_file(report_dir, key, report)
+                        except OSError as exc:
+                            overall_failed = True
+                            LOGGER.error("could not write offline report for %s: %s", key, exc)
+                            report_path = None
+                        print(json.dumps({**report, "report_path": str(report_path) if report_path else None}, ensure_ascii=False), flush=True)
+                finally:
+                    refresh_store.close()
+
+                detail_items = []
+                if ledger.had_corrupt_read:
+                    detail_items.append("rebuild ledger unparseable; treated as empty")
+                tot_refreshed = sum(r.get("refreshed", 0) for r in all_reports)
+                tot_current = sum(r.get("current", 0) for r in all_reports)
+                tot_renamed = sum(r.get("renamed", 0) for r in all_reports)
+                tot_evicted = sum(r.get("evicted", 0) for r in all_reports)
+                tot_failed = sum(r.get("failed", 0) for r in all_reports)
+                detail_items.append(
+                    f"refreshed: {tot_refreshed}, current: {tot_current}, renamed: {tot_renamed}, evicted_dataless: {tot_evicted}, failed: {tot_failed}"
+                )
+                write_heartbeat(
+                    job_name,
+                    ok=not overall_failed,
+                    detail="; ".join(detail_items),
+                    heartbeat_path=heartbeat_path,
+                )
+                return 1 if overall_failed else 0
+
+            limiter = HostRateLimiter(args.min_host_delay, args.jitter)
+            client = HttpClient(limiter=limiter, retries=max(0, args.max_attempts - 1))
+            robots = RobotsChecker(client)
+            store = ArchiveStore(args.db)
+            report_dir.mkdir(parents=True, exist_ok=True)
             try:
-                report = runner.run_site(key, limit=args.limit, discover_only=args.discover)
-            except Exception as exc:
-                overall_failed = True
-                LOGGER.error("%s archive run failed: %s", key, exc)
-                report = runner.last_report or {
-                    "site": key,
-                    "slug": SITE_CONFIGS[key].slug,
-                    "status": "failed",
-                    "started_at": utc_now(),
-                    "ended_at": utc_now(),
-                    "discovered": 0,
-                    "queued_new": 0,
-                    "processed_this_run": 0,
-                    "archived": 0,
-                    "skipped": 0,
-                    "failed": 1,
-                    "pending": 0,
-                    "deferred": 0,
-                    "entry_points_attempted": 0,
-                    "entry_points_succeeded": 0,
-                    "entry_points_failed": 0,
-                    "notes": [],
-                    "errors": [str(exc)],
-                    "outputs": [],
-                    "database": str(store.path),
-                    "discover_only": args.discover,
-                }
-            if report.get("status") == "failed":
-                overall_failed = True
-            try:
-                report_path = write_report_file(report_dir, key, report)
-            except OSError as exc:
-                # The SQLite run row remains the durable report if a mounted
-                # report directory disappears while a long job is running.
-                LOGGER.error("could not write report for %s: %s", key, exc)
-                report_path = None
-            output_report = {**report, "report_path": str(report_path) if report_path else None}
-            print(json.dumps(output_report, ensure_ascii=False), flush=True)
-    finally:
-        store.close()
-    return 1 if overall_failed else 0
+                runner = ArchiveRunner(
+                    store,
+                    client=client,
+                    robots=robots,
+                    paths_module=paths_module,
+                    max_attempts=args.max_attempts,
+                    ledger=ledger,
+                )
+                site_failures: list[str] = []
+                for key in site_keys:
+                    try:
+                        report = runner.run_site(key, limit=args.limit, discover_only=args.discover)
+                    except Exception as exc:
+                        overall_failed = True
+                        LOGGER.error("%s archive run failed: %s", key, exc)
+                        site_failures.append(f"{key}: {type(exc).__name__}")
+                        report = getattr(runner, "last_report", None) or {
+                            "site": key,
+                            "slug": SITE_CONFIGS[key].slug,
+                            "status": "failed",
+                            "started_at": utc_now(),
+                            "ended_at": utc_now(),
+                            "discovered": 0,
+                            "queued_new": 0,
+                            "processed_this_run": 0,
+                            "archived": 0,
+                            "skipped": 0,
+                            "failed": 1,
+                            "pending": 0,
+                            "deferred": 0,
+                            "entry_points_attempted": 0,
+                            "entry_points_succeeded": 0,
+                            "entry_points_failed": 0,
+                            "notes": [],
+                            "errors": [str(exc)],
+                            "outputs": [],
+                            "database": str(store.path),
+                            "discover_only": args.discover,
+                        }
+                    all_reports.append(report)
+                    if report.get("status") == "failed":
+                        overall_failed = True
+                    try:
+                        report_path = write_report_file(report_dir, key, report)
+                    except OSError as exc:
+                        LOGGER.error("could not write report for %s: %s", key, exc)
+                        report_path = None
+                    output_report = {**report, "report_path": str(report_path) if report_path else None}
+                    print(json.dumps(output_report, ensure_ascii=False), flush=True)
+            finally:
+                store.close()
+
+            tot_discovered = sum(r.get("discovered", 0) for r in all_reports)
+            tot_archived = sum(r.get("archived", 0) for r in all_reports)
+            tot_failed = sum(r.get("failed", 0) for r in all_reports)
+            tot_pending = sum(r.get("pending", 0) for r in all_reports)
+            detail = f"discovered: {tot_discovered}, archived: {tot_archived}, failed: {tot_failed}, pending: {tot_pending}"
+            if site_failures:
+                detail = f"{detail}; site failures: {', '.join(site_failures)}"
+            write_heartbeat(
+                job_name,
+                ok=not overall_failed,
+                detail=detail,
+                heartbeat_path=heartbeat_path,
+            )
+            return 1 if overall_failed else 0
+
+    except LockTimeoutError as exc:
+        print("skipped: another archive run in progress", flush=True)
+        write_heartbeat(
+            job_name,
+            ok=False,
+            detail="skipped: another archive run in progress",
+            heartbeat_path=heartbeat_path,
+        )
+        return 0
+    except Exception as exc:
+        LOGGER.error("Unhandled fatal exception in %s: %s", job_name, exc, exc_info=True)
+        crash_detail = f"crash: {type(exc).__name__}"
+        write_heartbeat(
+            job_name,
+            ok=False,
+            detail=crash_detail,
+            heartbeat_path=heartbeat_path,
+        )
+        return 1
 
 
 if __name__ == "__main__":

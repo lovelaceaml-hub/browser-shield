@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.anthony.browser-shield.watv-emergency-archive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Frameworks/Python.framework/Versions/3.13/bin/python3</string>
+		<string>/Users/anthony/Projects/browser-shield/tools/emergency_archive.py</string>
+		<string>--site</string>
+		<string>watv.org/truth</string>
+		<string>--site</string>
+		<string>watv.org/faith-life</string>
+		<string>--archive</string>
+		<string>--db</string>
+		<string>/Users/anthony/Library/Application Support/Browser Shield/emergency-archive.sqlite3</string>
+		<string>--report-dir</string>
+		<string>/Users/anthony/Library/Application Support/Browser Shield/archive-reports</string>
+		<string>--verbose</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Users/anthony/Library/Application Support/Browser Shield/archive-logs/watv-org.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/anthony/Library/Application Support/Browser Shield/archive-logs/watv-org.out.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>1</integer>
+		<key>Minute</key>
+		<integer>10</integer>
+	</dict>
+</dict>
+</plist>

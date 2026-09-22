@@ -18,6 +18,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 
+# --- Test isolation, added at integration 2026-09-22 (plan 2026-09-10-stale-fleet-jobs) ---
+# Seven tests below invoke main()/run_site() without passing a heartbeat path. The
+# module falls back to DEFAULT_HEARTBEAT_PATH, which is the REAL fleet-wide
+# /Users/anthony/Automation/heartbeats.jsonl, so running this suite wrote synthetic
+# lines into it. That is not cosmetic: those lines made the fleet checker report
+# com.anthony.browser-shield.watv-emergency-archive as `failing` when the job was
+# healthy, because the checker reads the newest heartbeat line for a job. Pinning
+# BROWSER_SHIELD_OUTPUT_ROOT to a temp directory before the module is loaded routes
+# every unpinned write into that directory instead. The assertion below fails the
+# whole suite rather than let it silently write to the real file again.
+_TEST_OUTPUT_ROOT = tempfile.mkdtemp(prefix="browser_shield_test_root_")
+os.environ["BROWSER_SHIELD_OUTPUT_ROOT"] = _TEST_OUTPUT_ROOT
+
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / "tools" / "emergency_archive.py"
 SPEC = importlib.util.spec_from_file_location("emergency_archive_under_test", SCRIPT)
@@ -25,6 +38,14 @@ assert SPEC and SPEC.loader
 ARCHIVE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = ARCHIVE
 SPEC.loader.exec_module(ARCHIVE)
+
+_resolved_heartbeat = Path(ARCHIVE.default_heartbeat_path()).resolve()
+if not str(_resolved_heartbeat).startswith(str(Path(_TEST_OUTPUT_ROOT).resolve())):
+    raise RuntimeError(
+        "REFUSING TO RUN: the heartbeat path resolves to "
+        f"{_resolved_heartbeat}, outside the test temp root {_TEST_OUTPUT_ROOT}. "
+        "This suite must never write to the real fleet heartbeat file."
+    )
 
 
 class FakeResponse:

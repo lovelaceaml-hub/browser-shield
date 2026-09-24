@@ -19,7 +19,7 @@ from typing import Callable
 
 LOGGER = logging.getLogger(__name__)
 DEFAULT_DRIVE_ROOT = Path(
-    "~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Browser Shield"
+    "~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Automation/Browser Shield"
 ).expanduser()
 TEST_OUTPUT_ROOT_ENV = "BROWSER_SHIELD_OUTPUT_ROOT"
 

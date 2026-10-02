@@ -446,10 +446,12 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
 
 - 2026-09-22 · Scheduled archive jobs · Gemini 3.8 Flash (High): investigated broken scheduled rebuild jobs and verified the network archive (`watv-emergency-archive`) is healthy daily. Identified the root cause of `refresh-archive` and `refresh-watv-truth` failures as Google Drive dataless placeholder eviction raising `[Errno 11] Resource deadlock avoided` across 5,085 captures, not SQLite database locking. Added an external rebuild ledger at `/Users/anthony/Library/Application Support/Browser Shield/rebuild-ledger.json` with atomic writes, size and mtime verification, and `--deep-verify` fallback, treating unparseable ledgers as empty and skipping read-back on current files while flagging un-cached dataless placeholders as needing download rather than job failure. Added an exclusive flock process lock beside the database (`emergency-archive.sqlite3.lock`) with a 30-minute timeout exiting cleanly with code 0 on contention, and increased SQLite busy timeout to 60 seconds. Added structured heartbeat telemetry to `/Users/anthony/Automation/heartbeats.jsonl` on all exit paths (success, crash, skip) with distinct job identifiers and count-only details. Rescheduled `refresh-archive` and `refresh-watv-truth` from daily to weekly while keeping `watv-emergency-archive` daily, providing LaunchAgent plist templates in `ops/launchagents/`, an idempotent installer in `scripts/install_archive_jobs.sh`, and rollback placeholder documentation in `docs/rollback/2026-09-22-archive-jobs/`.
 
+- 2026-10-02 · Output root moved · Claude Opus 5.5: commit `2970418` (2026-09-24, "Move Browser Shield archives under Automation") moved the output root, and `apps/helper-daemon/paths.py` now writes to `My Drive/Automation/Browser Shield/<site>/`. `My Drive/Browser Shield` no longer exists; every earlier mention of it in this plan means the new folder. README and HANDOFF links were checked against the files there and repointed.
+
 ## Overall acceptance
 
 After Section 10: reboot leaves daemon + monitors running; six sites archived per-site in
-`My Drive/Browser Shield/` with handbooks; a monitor catches a genuinely new article within
+`My Drive/Automation/Browser Shield/` with handbooks; a monitor catches a genuinely new article within
 one cycle (docx + one headsup); popup capture works on an arbitrary page; EDU LMS batch works
 logged-in; privacy shields regression-clean; old tools disabled with re-enable path; docs
 truthful; private GitHub backup current.

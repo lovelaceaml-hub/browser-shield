@@ -12,7 +12,7 @@ material now. It is not the Section 2 crawler platform and does not use or chang
 ## Emergency archive
 
 - Tool: `tools/emergency_archive.py`
-- Outputs: `~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Browser Shield/<site>/`
+- Outputs: `~/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My Drive/Automation/Browser Shield/<site>/`
 - Durable SQLite checkpoints, logs, and JSON reports: `~/Library/Application Support/Browser Shield/`
 - First output pairs were verified for `ahnsahnghong.com` and `jerusalemmother.com`.
 
@@ -38,13 +38,13 @@ deferred to the planned browser-tab workflow.
 
 - Tool: `tools/watvmedia_transcripts.py`
 - Source order: public YouTube captions first (English, then Korean); no sermon video or audio is downloaded for this path.
-- The live Sermon listing is now paginated and verified at 551 units. The catalog manifest is [WATV Media Sermon Catalog 551](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield/watvmedia.org/WATV_Media_Sermon_Catalog_551.json). It records 31 public-caption sets, 21 local-Whisper sets, and 499 currently unarchived entries.
-- The caption batch report is [WATV Media Sermon YouTube Caption Batch Report](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield/watvmedia.org/WATV_Media_Sermon_YouTube_Caption_Batch_Report.json). The full 551-page detail crawl uses fresh sessions to avoid WATV's per-page cookie accumulation; YouTube then rate-limited the caption probe. The report explicitly marks the 499 unresolved entries as paused, not captionless.
+- The live Sermon listing is now paginated and verified at 551 units. The catalog manifest is [WATV Media Sermon Catalog 551](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Automation/Browser%20Shield/watvmedia.org/WATV_Media_Sermon_Catalog_551.json). It records 31 public-caption sets, 21 local-Whisper sets, and 499 currently unarchived entries.
+- The caption batch report is [WATV Media Sermon YouTube Caption Batch Report](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Automation/Browser%20Shield/watvmedia.org/WATV_Media_Sermon_YouTube_Caption_Batch_Report.json). The full 551-page detail crawl uses fresh sessions to avoid WATV's per-page cookie accumulation; YouTube then rate-limited the caption probe. The report explicitly marks the 499 unresolved entries as paused, not captionless.
 
 ### Polished manuscripts and no-caption fallback
 
 - Manuscript formatter: `tools/watvmedia_manuscript.py`. It creates separate `*-Polished_Manuscript.md` and `.docx` files, retains the evidence transcript, removes ASR clutter, uses H2/H3 and bullets where the source supports them, and leaves the main speaker unlabeled. It never fabricates NIV wording: spoken Scripture is formatted as a bold-reference blockquote; a cited reference without spoken wording is marked transparently for later licensed NIV verification.
-- Local fallback: `tools/watvmedia_whisper.py`. It downloads only temporary audio for sermons without public English/Korean captions, runs the cached local Whisper model, writes timestamped + clean-reading transcript pairs, then removes the temporary audio. 21 fallback sets are now complete; [The Shout of Joshua — Whisper clean reading](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Browser%20Shield/watvmedia.org/The_Shout_of_Joshua_-_Whisper_Local_-_Clean_Reading.md) is the newest example.
+- Local fallback: `tools/watvmedia_whisper.py`. It downloads only temporary audio for sermons without public English/Korean captions, runs the cached local Whisper model, writes timestamped + clean-reading transcript pairs, then removes the temporary audio. 21 fallback sets are now complete; [The Shout of Joshua; Whisper clean reading](file:///Users/anthony/Library/CloudStorage/GoogleDrive-lovelace.aml@gmail.com/My%20Drive/Automation/Browser%20Shield/watvmedia.org/The_Shout_of_Joshua_-_Whisper_Local_-_Clean_Reading.md) is the newest example.
 - Polished output: 52 Markdown and 52 Word manuscripts are complete in the canonical folder, with clean titles, H2/H3 structure, bold-reference Scripture callouts, and exact ordered source-token preservation after approved lead-in cleanup. The model fails closed to the deterministic source pass on any invented, omitted, duplicated, or reordered teaching. The earlier legacy archive remains preserved at `My Drive/World Mission Society Church of God/Browser Shield/watvmedia.org`.
 - Focused verification: 11 manuscript-formatting tests, 4 Whisper-fallback tests, 9 caption-archiver tests, Python syntax checks, all 52 source/manuscript identity and preservation checks, representative caption + Whisper Word render inspection, and the full extension suite (`npm test`: 69 tests passed). Independent `archive_review` confirmed the ordered-token guard and all 48 prior archive pairs; the rate-limit fallback guard was fixed before handoff.
 

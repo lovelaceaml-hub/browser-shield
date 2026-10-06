@@ -1,0 +1,94 @@
+# Regenerate DOCX files from the Markdown already in the cloud Drive folder.
+# Offline: never fetches a website. Run by hand after a DOCX renderer change
+# (replaces the Mac's Saturday refresh-archive and refresh-watv-truth agents).
+name: refresh-docx
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Which section to refresh
+        type: choice
+        options: [both, watv.org/truth, watv.org/faith-life]
+        default: both
+
+permissions:
+  contents: write # push the archive-state branch only
+
+concurrency:
+  group: archive-state
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MODE: refresh-docx
+      SITE: ${{ inputs.site }}
+      GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+      GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+      GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+      GDRIVE_FOLDER_ID: ${{ vars.BROWSER_SHIELD_DRIVE_FOLDER_ID }}
+      OPS_BEAT_URL: ${{ secrets.OPS_BEAT_URL }}
+      OPS_TOKEN_CLOUD: ${{ secrets.OPS_TOKEN_CLOUD }}
+      OPS_HOST: gha
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: tools/requirements-cloud.txt
+
+      - name: Install
+        run: python -m pip install --quiet -r tools/requirements-cloud.txt
+
+      - name: Check configuration
+        run: |
+          set -euo pipefail
+          for name in GDRIVE_CLIENT_ID GDRIVE_CLIENT_SECRET GDRIVE_REFRESH_TOKEN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is not set (see docs/CLOUD-ARCHIVE.md)."
+              exit 1
+            fi
+          done
+          echo "WORK=$RUNNER_TEMP/bs" >> "$GITHUB_ENV"
+          echo "STATE_DIR=$RUNNER_TEMP/archive-state" >> "$GITHUB_ENV"
+
+      - name: Restore state
+        id: restore
+        run: bash ops/cloud-archive/state.sh fetch
+
+      - name: Refresh DOCX
+        run: |
+          set -euo pipefail
+          if [ "$SITE" = "both" ]; then
+            sites=(--site watv.org/truth --site watv.org/faith-life)
+          else
+            sites=(--site "$SITE")
+          fi
+          # --deep-verify: a fresh runner has no rebuild ledger, so every
+          # capture is re-read; Markdown is downloaded first (materialize).
+          python tools/emergency_archive.py "${sites[@]}" --refresh-docx --deep-verify \
+            --writer drive-api \
+            --db "$WORK/archive.sqlite3" \
+            --drive-mirror "$WORK/mirror" \
+            --drive-index "$STATE_DIR/drive-index.json" \
+            --report-dir "$WORK/reports" \
+            --heartbeat-file "$WORK/heartbeats.jsonl" \
+            --ledger-path "$WORK/rebuild-ledger.json" \
+            --job-name refresh-archive > "$WORK/run.jsonl"
+          tail -n 1 "$WORK/heartbeats.jsonl" || true
+
+      - name: Save state
+        if: always() && steps.restore.outcome == 'success'
+        run: bash ops/cloud-archive/state.sh save
+
+      - name: Summary
+        if: always() && steps.restore.outcome == 'success'
+        run: |
+          python tools/archive_state.py summary --db "$WORK/archive.sqlite3" --reports "$WORK/reports" >> "$GITHUB_STEP_SUMMARY"
+          echo "Refresh reports \`evicted\` must be 0 (parity check 5)." >> "$GITHUB_STEP_SUMMARY"

@@ -325,6 +325,8 @@ reboot → daemon + monitors up; `npm test` green; repo pushed.
 
 ## Build log
 
+- 2026-10-11: Small video-control placement fix requested by Anthony. Moved the native-controls toggle to the top-left so the top-right close button stays accessible. No rebuild-plan section advanced. Verification: extension build passed; isolated Chrome checks at 1280 px and 390 px confirmed top-left placement, controls on/off, keyboard activation, and accessible top-right close button. The full extension suite passed 71 of 73 tests; two helper-daemon concurrency stress checks also failed on a serial rerun and are outside this CSS placement change.
+
 (append entries here: date, section, lane, what happened, verification result)
 
 - 2026-08-10 · Planning · Claude (Fable 5): audits (2 independent), interview (decisions

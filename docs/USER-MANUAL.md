@@ -27,3 +27,7 @@ Click **Options & Settings** at the bottom of the popup (or open from browser Ex
 1. **Global Settings Tab:** Turn default protections on or off globally.
 2. **Domain Rules Tab:** View all active site exceptions or add a new domain manually (e.g. `docs.google.com`).
 3. **Import & Export Tab:** Export your settings to a `.json` backup file or restore them on another Mac.
+
+## Video controls
+
+The **Toggle Native Controls** button sits at the top-left of each video container, leaving the top-right clear for the video close button. Click it to show or hide the browser video controls.

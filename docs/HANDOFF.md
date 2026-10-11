@@ -2,6 +2,8 @@
 
 ## Current state
 
+2026-10-11: Moved the video **Toggle Native Controls** button from the top-right to the top-left (8 px inset). Reload Browser Shield in Chrome and refresh video pages to use the rebuilt bundle. Verification: extension build passed; isolated Chrome checks at 1280 px and 390 px confirmed top-left placement, controls on/off, keyboard activation, and accessible top-right close button. The full extension suite passed 71 of 73 tests; two helper-daemon concurrency stress checks also failed on a serial rerun and are outside this CSS placement change.
+
 The rebuild remains on the approved [plan](PLAN-1-browser-shield-rebuild.md). Section 2 has not
 started: the Section 1 reboot confirmation and final reviews are still pending.
 

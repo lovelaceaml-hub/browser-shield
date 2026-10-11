@@ -52,7 +52,7 @@ export function enableMediaSuite(): void {
       toggleBtn.style.cssText = `
         position: absolute;
         top: 8px;
-        right: 8px;
+        left: 8px;
         z-index: 999999;
         background: rgba(15, 23, 42, 0.85);
         color: #38bdf8;

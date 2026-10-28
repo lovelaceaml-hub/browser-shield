@@ -14,8 +14,11 @@ Examples::
 
 The default SQLite database is local application state.  Markdown and Word
 files go through ``apps/helper-daemon/paths.py`` into the configured private
-Drive folder.  A manifest row is committed only after both files have been
-written and verified.
+Drive folder (``--writer local``, the Mac default), or through
+``tools/drive_writer.py`` straight to the Drive API (``--writer drive-api``,
+the GitHub Actions job).  A manifest row is committed only after both files
+have been written and verified.  Artifact paths are stored relative to the
+writer's output root so one database works with either writer.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import errno
 import fcntl
 import requests
+import urllib.request
 
 
 LOGGER = logging.getLogger("browser_shield.emergency_archive")
@@ -59,12 +63,13 @@ DEFAULT_JITTER = 0.35
 DOCX_CORE_TITLE_LIMIT = 240
 DEFAULT_LOCK_TIMEOUT = 1800.0
 DEFAULT_SQLITE_BUSY_TIMEOUT = 60.0
+# Home-relative so the same defaults work on the Mac (/Users/anthony) and on a
+# Linux runner.  The cloud job passes explicit paths anyway.
 DEFAULT_LEDGER_PATH = Path(
-    "/Users/anthony/Library/Application Support/Browser Shield/rebuild-ledger.json"
-)
-DEFAULT_HEARTBEAT_PATH = Path(
-    "/Users/anthony/Automation/heartbeats.jsonl"
-)
+    "~/Library/Application Support/Browser Shield/rebuild-ledger.json"
+).expanduser()
+DEFAULT_HEARTBEAT_PATH = Path("~/Automation/heartbeats.jsonl").expanduser()
+OPS_BEAT_TIMEOUT = 10.0
 RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 NON_HTML_SUFFIXES = frozenset(
     {
@@ -298,6 +303,61 @@ def write_heartbeat(
     except OSError as exc:
         LOGGER.warning("Could not write heartbeat to %s: %s", target, exc)
         return None
+
+
+def send_ops_beat(
+    job_name: str,
+    status: str,
+    *,
+    detail: str = "",
+    duration_s: float | None = None,
+    env: Mapping[str, str] | None = None,
+    opener: Callable[..., Any] | None = None,
+) -> bool:
+    """POST one heartbeat to the cloud monitor (Supabase Edge Function ``beat``).
+
+    Contract: header ``X-Ops-Token`` and JSON ``{v:1, job, host, status, ts,
+    run_id?, duration_s?, detail?}``.  A no-op with one log line when
+    ``OPS_BEAT_URL`` or ``OPS_TOKEN_CLOUD`` is unset, and never raises: a
+    monitoring outage must not fail an archive run.
+    """
+
+    env = os.environ if env is None else env
+    url = env.get("OPS_BEAT_URL", "").strip()
+    token = env.get("OPS_TOKEN_CLOUD", "").strip()
+    if not url or not token:
+        LOGGER.info("ops beat skipped (OPS_BEAT_URL or OPS_TOKEN_CLOUD not set): %s %s", job_name, status)
+        return False
+    payload: dict[str, Any] = {
+        "v": 1,
+        "job": job_name,
+        "host": env.get("OPS_HOST", "mac") or "mac",
+        "status": status,
+        "ts": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    }
+    run_id = env.get("OPS_RUN_ID") or env.get("GITHUB_RUN_ID")
+    if run_id:
+        payload["run_id"] = str(run_id)
+    if duration_s is not None:
+        payload["duration_s"] = round(float(duration_s), 1)
+    if detail:
+        payload["detail"] = str(detail)[:500]
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Ops-Token": token},
+        method="POST",
+    )
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=OPS_BEAT_TIMEOUT) as response:
+            code = int(getattr(response, "status", 200) or 200)
+        if code >= 300:
+            LOGGER.warning("ops beat returned HTTP %s", code)
+            return False
+        return True
+    except Exception as exc:  # monitoring must never break the job
+        LOGGER.warning("ops beat failed: %s", type(exc).__name__)
+        return False
 
 
 def canonical_url(value: str) -> str:
@@ -990,8 +1050,15 @@ def resolve_site_key(value: str) -> str:
 class ArchiveStore:
     """SQLite WAL checkpoint and last-write manifest."""
 
-    def __init__(self, path: str | Path, timeout: float = DEFAULT_SQLITE_BUSY_TIMEOUT):
+    def __init__(
+        self,
+        path: str | Path,
+        timeout: float = DEFAULT_SQLITE_BUSY_TIMEOUT,
+        *,
+        output_root: str | Path | None = None,
+    ):
         self.path = Path(path).expanduser()
+        self.output_root = Path(output_root).expanduser() if output_root is not None else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path, timeout=timeout)
         self.conn.row_factory = sqlite3.Row
@@ -1035,6 +1102,69 @@ class ArchiveStore:
         )
         self.conn.execute("UPDATE items SET status='pending', updated_at=? WHERE status='running'", (utc_now(),))
         self.conn.commit()
+        if self.output_root is not None:
+            self.relativize_paths()
+
+    # Stored artifact paths are relative to the writer's output root
+    # ("<slug>/<file>") so the same database works on the Mac and in the cloud.
+    # Rows written before this change keep their absolute paths until
+    # ``relativize_paths`` rewrites the ones under the current root.
+    def _root_prefix(self) -> str | None:
+        if self.output_root is None:
+            return None
+        return str(self.output_root.resolve(strict=False)).rstrip("/") + "/"
+
+    def to_db_path(self, path: str | Path) -> str:
+        candidate = Path(path)
+        if self.output_root is not None and candidate.is_absolute():
+            for root in {self.output_root, self.output_root.resolve(strict=False)}:
+                try:
+                    return candidate.relative_to(root).as_posix()
+                except ValueError:
+                    pass
+            try:
+                return candidate.resolve(strict=False).relative_to(self.output_root.resolve(strict=False)).as_posix()
+            except ValueError:
+                pass
+        return str(candidate)
+
+    def resolve_path(self, stored: str | Path) -> Path:
+        candidate = Path(stored)
+        if candidate.is_absolute() or self.output_root is None:
+            return candidate
+        return self.output_root / candidate
+
+    def relativize_paths(self) -> int:
+        prefixes = {str(self.output_root).rstrip("/") + "/", self._root_prefix()}
+        changed = 0
+        with self.conn:
+            for prefix in sorted(p for p in prefixes if p):
+                n = len(prefix)
+                for table in ("items", "manifest"):
+                    for column in ("md_path", "docx_path"):
+                        cursor = self.conn.execute(
+                            f"UPDATE {table} SET {column}=substr({column}, ?) WHERE substr({column}, 1, ?)=?",
+                            (n + 1, n, prefix),
+                        )
+                        changed += max(0, cursor.rowcount)
+        return changed
+
+    def compact_run_reports(self) -> int:
+        """Strip the old per-run ``outputs`` list from stored run reports."""
+        changed = 0
+        rows = list(self.conn.execute("SELECT run_id, report_json FROM runs WHERE report_json LIKE '%\"outputs\"%'"))
+        with self.conn:
+            for run_id, payload in rows:
+                try:
+                    report = json.loads(payload)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(report, dict) and "outputs" in report:
+                    outputs = report.pop("outputs")
+                    report.setdefault("outputs_count", len(outputs) if isinstance(outputs, list) else 0)
+                    self.conn.execute("UPDATE runs SET report_json=? WHERE run_id=?", (json.dumps(report, sort_keys=True), run_id))
+                    changed += 1
+        return changed
 
     def close(self) -> None:
         self.conn.close()
@@ -1046,7 +1176,10 @@ class ArchiveStore:
         return run_id
 
     def finish_run(self, run_id: str, report: Mapping[str, Any], status: str = "complete") -> None:
-        self.conn.execute("UPDATE runs SET ended_at=?, status=?, report_json=? WHERE run_id=?", (utc_now(), status, json.dumps(report, sort_keys=True), run_id))
+        # Never persist a per-artifact list here: it grew the database by about
+        # 1 MB a day.  Counts are enough to audit a run.
+        stored = {key: value for key, value in report.items() if key != "outputs"}
+        self.conn.execute("UPDATE runs SET ended_at=?, status=?, report_json=? WHERE run_id=?", (utc_now(), status, json.dumps(stored, sort_keys=True), run_id))
         self.conn.commit()
 
     def enqueue(self, site: str, items: Iterable[DiscoveredItem]) -> int:
@@ -1081,14 +1214,16 @@ class ArchiveStore:
         if not md_path.is_file() or md_path.stat().st_size <= 0 or not docx_path.is_file() or docx_path.stat().st_size <= 0:
             raise RuntimeError("refusing to commit a manifest row for missing or empty output")
         now = utc_now()
+        md_stored = self.to_db_path(md_path)
+        docx_stored = self.to_db_path(docx_path)
         with self.conn:
             self.conn.execute(
                 "INSERT OR REPLACE INTO manifest(site,url,title,captured_at,md_path,docx_path) VALUES(?,?,?,?,?,?)",
-                (site, url, title, captured_at, str(md_path), str(docx_path)),
+                (site, url, title, captured_at, md_stored, docx_stored),
             )
             self.conn.execute(
                 "UPDATE items SET status='done', title=?, md_path=?, docx_path=?, error=NULL, updated_at=? WHERE site=? AND url=?",
-                (title, str(md_path), str(docx_path), now, site, url),
+                (title, md_stored, docx_stored, now, site, url),
             )
 
     def record_failure(self, site: str, url: str, error: str, *, terminal: bool) -> None:
@@ -1100,11 +1235,18 @@ class ArchiveStore:
         self.conn.execute("UPDATE items SET status='skipped', error=?, updated_at=? WHERE site=? AND url=?", (reason[:2000], utc_now(), site, url))
         self.conn.commit()
 
-    def reset_missing_done(self, site: str) -> int:
+    def reset_missing_done(self, site: str, exists: Callable[[str], bool] | None = None) -> int:
+        """Re-queue "done" items whose files are gone.
+
+        ``exists`` answers for one stored path; the default checks the local
+        filesystem (the mounted Drive folder on the Mac).  The cloud writer
+        passes its Drive index lookup instead.
+        """
+        check = exists or (lambda stored: self.resolve_path(stored).is_file())
         rows = list(self.conn.execute("SELECT site,url,md_path,docx_path FROM items WHERE site=? AND status='done'", (site,)))
         reset = 0
         for row in rows:
-            if not row[2] or not row[3] or not Path(row[2]).is_file() or not Path(row[3]).is_file():
+            if not row[2] or not row[3] or not check(row[2]) or not check(row[3]):
                 self.conn.execute("UPDATE items SET status='pending', updated_at=? WHERE site=? AND url=?", (utc_now(), site, row[1]))
                 reset += 1
         self.conn.commit()
@@ -1130,12 +1272,12 @@ class ArchiveStore:
         new_docx_path: Path,
     ) -> int:
         """Update stored artifact paths after an offline normalized rename."""
-        old_md = str(old_md_path)
-        old_docx = str(old_docx_path)
-        new_md = str(new_md_path)
-        new_docx = str(new_docx_path)
-        match_sql = "site=? AND (md_path=? OR docx_path=?"
-        match_params: list[Any] = [site, old_md, old_docx]
+        new_md = self.to_db_path(new_md_path)
+        new_docx = self.to_db_path(new_docx_path)
+        old_forms = sorted({str(old_md_path), self.to_db_path(old_md_path), str(old_docx_path), self.to_db_path(old_docx_path)})
+        placeholders = ",".join("?" for _ in old_forms)
+        match_sql = f"site=? AND (md_path IN ({placeholders}) OR docx_path IN ({placeholders})"
+        match_params: list[Any] = [site, *old_forms, *old_forms]
         if url:
             match_sql += " OR url=?"
             match_params.append(url)
@@ -1367,20 +1509,37 @@ def write_article_outputs(article: Article, site_slug: str, *, paths_module: Any
             "",
         ]
     )
-    md_path = paths_module.write_text(site_slug, f"{stem}.md", markdown)
+    extra = _writer_metadata(paths_module, article.url)
+    md_path = paths_module.write_text(site_slug, f"{stem}.md", markdown, **extra)
     try:
-        docx_path = paths_module.write_via_temp(site_slug, f"{stem}.docx", lambda temp: _write_docx(article, temp))
+        docx_path = paths_module.write_via_temp(site_slug, f"{stem}.docx", lambda temp: _write_docx(article, temp), **extra)
     except Exception:
         # A pair is the unit of capture.  Do not leave a Markdown-only
         # artifact when DOCX generation or its trusted move fails.
         try:
-            Path(md_path).unlink(missing_ok=True)
-        except OSError as cleanup_error:
+            _remove_artifact(paths_module, Path(md_path))
+        except Exception as cleanup_error:
             LOGGER.warning("could not roll back Markdown output %s: %s", md_path, cleanup_error)
         raise
     if not Path(md_path).is_file() or Path(md_path).stat().st_size <= 0 or not Path(docx_path).is_file() or Path(docx_path).stat().st_size <= 0:
         raise RuntimeError("output writer returned a missing or empty artifact")
     return Path(md_path), Path(docx_path)
+
+
+def _writer_metadata(paths_module: Any, url: str) -> dict[str, Any]:
+    """Extra keyword arguments for writers that store source metadata (Drive)."""
+    if getattr(paths_module, "SUPPORTS_METADATA", False) and url:
+        return {"metadata": {"url": url}}
+    return {}
+
+
+def _remove_artifact(paths_module: Any, path: Path) -> None:
+    """Remove one artifact through the writer when it knows how (Drive Trash)."""
+    remover = getattr(paths_module, "remove", None)
+    if callable(remover):
+        remover(path)
+    else:
+        Path(path).unlink(missing_ok=True)
 
 
 def _markdown_metadata_and_body(markdown: str) -> tuple[dict[str, str], str]:
@@ -1615,8 +1774,13 @@ def refresh_site_docx(
                 if not unchanged and candidate.exists():
                     raise FileExistsError(f"normalized output collision: {candidate}")
 
+            extra = _writer_metadata(paths_module, article.url)
             if not markdown_unchanged:
-                _copy_file_atomically(markdown_path, desired_md_path)
+                copier = getattr(paths_module, "copy_file", None)
+                if callable(copier):
+                    copier(markdown_path, config.slug, desired_md_path.name, **extra)
+                else:
+                    _copy_file_atomically(markdown_path, desired_md_path)
                 new_md_created = True
 
             new_docx_expected = not docx_unchanged
@@ -1625,6 +1789,7 @@ def refresh_site_docx(
                     config.slug,
                     desired_docx_path.name,
                     lambda temporary: _write_docx(article, temporary),
+                    **extra,
                 )
             )
             if not new_docx_path.is_file() or new_docx_path.stat().st_size <= 0:
@@ -1645,13 +1810,13 @@ def refresh_site_docx(
             renamed = not markdown_unchanged or not _same_path(old_docx_path, new_docx_path)
             if not markdown_unchanged and markdown_path.exists():
                 try:
-                    markdown_path.unlink()
-                except OSError as exc:
+                    _remove_artifact(paths_module, markdown_path)
+                except Exception as exc:
                     report["notes"].append(f"could not remove old Markdown after rename: {markdown_path} ({exc})")
-            if not _same_path(old_docx_path, new_docx_path) and old_docx_path.exists():
+            if not _same_path(old_docx_path, new_docx_path) and (old_docx_path.exists() or callable(getattr(paths_module, "remove", None))):
                 try:
-                    old_docx_path.unlink()
-                except OSError as exc:
+                    _remove_artifact(paths_module, old_docx_path)
+                except Exception as exc:
                     report["notes"].append(f"could not remove old DOCX after rename: {old_docx_path} ({exc})")
 
             final_md = desired_md_path if new_md_created else markdown_path
@@ -1681,11 +1846,11 @@ def refresh_site_docx(
             if new_md_created:
                 desired_md_path = locals().get("desired_md_path")
                 if isinstance(desired_md_path, Path) and desired_md_path.exists():
-                    desired_md_path.unlink()
+                    _remove_artifact(paths_module, desired_md_path)
             if new_docx_expected:
                 for candidate in {old_docx_path, new_docx_path, locals().get("desired_docx_path")}:
                     if isinstance(candidate, Path) and not _same_path(candidate, old_docx_path) and candidate.exists():
-                        candidate.unlink()
+                        _remove_artifact(paths_module, candidate)
             if isinstance(exc, ValueError) and str(exc).startswith("capture has no source URL"):
                 report["notes"].append(f"skipped unsafe filename normalization: {markdown_path}")
                 continue
@@ -1747,7 +1912,7 @@ class ArchiveRunner:
         try:
             discovery = adapter.discover(self.client, self.robots)
             queued_new = self.store.enqueue(key, discovery.items)
-            self.store.reset_missing_done(key)
+            reset_missing = self.store.reset_missing_done(key, exists=getattr(self.paths_module, "artifact_exists", None))
             processed = 0
             rows_to_process = [] if discover_only else self.store.pending(key, limit=limit)
             for row in rows_to_process:
@@ -1796,10 +1961,6 @@ class ArchiveRunner:
                 run_status = "partial"
             else:
                 run_status = "complete"
-            output_rows = [
-                {"url": row["url"], "md_path": row["md_path"], "docx_path": row["docx_path"]}
-                for row in self.store.manifest_for_site(key)
-            ]
             report = {
                 "site": key,
                 "slug": config.slug,
@@ -1820,7 +1981,8 @@ class ArchiveRunner:
                 "entry_points_failed": discovery.entry_points_failed,
                 "notes": discovery.notes,
                 "errors": errors[:25],
-                "outputs": output_rows,
+                "reset_missing": reset_missing,
+                "outputs_count": len(self.store.manifest_for_site(key)),
                 "database": str(self.store.path),
                 "discover_only": discover_only,
             }
@@ -1847,10 +2009,7 @@ class ArchiveRunner:
                 "entry_points_failed": discovery.entry_points_failed,
                 "notes": discovery.notes,
                 "errors": [str(exc)],
-                "outputs": [
-                    {"url": row["url"], "md_path": row["md_path"], "docx_path": row["docx_path"]}
-                    for row in self.store.manifest_for_site(key)
-                ],
+                "outputs_count": len(self.store.manifest_for_site(key)),
                 "database": str(self.store.path),
                 "discover_only": discover_only,
             }
@@ -1883,6 +2042,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-host-delay", type=float, default=DEFAULT_MIN_HOST_DELAY, help="Minimum seconds between request starts per host")
     parser.add_argument("--jitter", type=float, default=DEFAULT_JITTER, help="Additional random host delay in seconds")
     parser.add_argument("--report-dir", type=Path, default=None, help="Directory for JSON per-site reports")
+    parser.add_argument(
+        "--writer",
+        choices=("local", "drive-api"),
+        default=os.environ.get("BROWSER_SHIELD_WRITER", "local"),
+        help="local: paths.py into the mounted Drive folder (Mac). drive-api: upload with tools/drive_writer.py (cloud)",
+    )
+    parser.add_argument("--drive-mirror", type=Path, default=None, help="drive-api: local working copy of uploaded files (default: a temp dir)")
+    parser.add_argument("--drive-index", type=Path, default=None, help="drive-api: Drive index JSON to read and rewrite (state branch)")
+    parser.add_argument("--compact-runs", action="store_true", help="Maintenance: strip old per-run output lists from runs.report_json, then exit")
     parser.add_argument("--verbose", action="store_true", help="Enable request-level logging")
     return parser
 
@@ -1905,23 +2073,81 @@ def main(argv: Sequence[str] | None = None) -> int:
     job_name = infer_job_name(args, site_keys)
     heartbeat_path = args.heartbeat_file or default_heartbeat_path()
 
+    if args.compact_runs:
+        store = ArchiveStore(args.db)
+        try:
+            changed = store.compact_run_reports()
+        finally:
+            store.close()
+        print(json.dumps({"compacted_runs": changed}), flush=True)
+        return 0
+
+    started_monotonic = time.monotonic()
+    send_ops_beat(job_name, "start")
+    code = _run_main(args, site_keys, job_name, heartbeat_path)
+    beat_status = {0: "ok", 1: "fail"}.get(code, "fail")
+    if code == 0 and _LAST_RUN_STATE.get("skipped"):
+        beat_status = "warn"
+    send_ops_beat(
+        job_name,
+        beat_status,
+        detail=str(_LAST_RUN_STATE.get("detail", "")),
+        duration_s=time.monotonic() - started_monotonic,
+    )
+    return code
+
+
+_LAST_RUN_STATE: dict[str, Any] = {}
+
+
+def build_writer(args: argparse.Namespace) -> Any:
+    """Return the output writer: ``paths.py`` (local) or a DriveWriter."""
+    if args.writer == "drive-api":
+        tools_dir = Path(__file__).resolve().parent
+        if str(tools_dir) not in sys.path:
+            sys.path.insert(0, str(tools_dir))
+        import drive_writer
+
+        mirror = args.drive_mirror or Path(tempfile.mkdtemp(prefix="bs-drive-mirror-"))
+        index = drive_writer.DriveIndex.load(args.drive_index) if args.drive_index else None
+        writer = drive_writer.DriveWriter.from_env(mirror, index=index)
+        # Drive is the source of truth for what exists; a full listing is a
+        # handful of calls, so rebuild it every run.
+        writer.refresh_index()
+        return writer
+    daemon_dir = Path(__file__).resolve().parents[1] / "apps" / "helper-daemon"
+    sys.path.insert(0, str(daemon_dir))
+    import paths as paths_module
+
+    return paths_module
+
+
+def _save_drive_index(args: argparse.Namespace, writer: Any) -> None:
+    if args.writer == "drive-api" and args.drive_index and getattr(writer, "index", None) is not None:
+        writer.index.save(args.drive_index)
+
+
+def _run_main(args: argparse.Namespace, site_keys: list[str], job_name: str, heartbeat_path: Path) -> int:
+    _LAST_RUN_STATE.clear()
     try:
         lock_path = args.lock_path or (args.db.parent / f"{args.db.name}.lock")
         lock = ProcessLock(lock_path, timeout=args.lock_timeout)
         ledger = RebuildLedger(args.ledger_path or default_ledger_path())
         with lock:
-            daemon_dir = Path(__file__).resolve().parents[1] / "apps" / "helper-daemon"
-            sys.path.insert(0, str(daemon_dir))
-            import paths as paths_module
+            paths_module = build_writer(args)
+            output_root = paths_module.output_root()
 
             report_dir = (args.report_dir or (args.db.parent / "reports")).expanduser()
             overall_failed = False
             all_reports: list[dict[str, Any]] = []
 
             if args.refresh_docx:
-                refresh_store = ArchiveStore(args.db)
+                refresh_store = ArchiveStore(args.db, output_root=output_root)
                 try:
                     for key in site_keys:
+                        materialize = getattr(paths_module, "materialize_site", None)
+                        if callable(materialize):
+                            materialize(SITE_CONFIGS[key].slug)
                         report = refresh_site_docx(
                             key,
                             paths_module=paths_module,
@@ -1941,6 +2167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         print(json.dumps({**report, "report_path": str(report_path) if report_path else None}, ensure_ascii=False), flush=True)
                 finally:
                     refresh_store.close()
+                    _save_drive_index(args, paths_module)
 
                 detail_items = []
                 if ledger.had_corrupt_read:
@@ -1953,6 +2180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 detail_items.append(
                     f"refreshed: {tot_refreshed}, current: {tot_current}, renamed: {tot_renamed}, evicted_dataless: {tot_evicted}, failed: {tot_failed}"
                 )
+                _LAST_RUN_STATE["detail"] = "; ".join(detail_items)
                 write_heartbeat(
                     job_name,
                     ok=not overall_failed,
@@ -1964,7 +2192,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             limiter = HostRateLimiter(args.min_host_delay, args.jitter)
             client = HttpClient(limiter=limiter, retries=max(0, args.max_attempts - 1))
             robots = RobotsChecker(client)
-            store = ArchiveStore(args.db)
+            store = ArchiveStore(args.db, output_root=output_root)
             report_dir.mkdir(parents=True, exist_ok=True)
             try:
                 runner = ArchiveRunner(
@@ -2002,7 +2230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             "entry_points_failed": 0,
                             "notes": [],
                             "errors": [str(exc)],
-                            "outputs": [],
+                            "outputs_count": 0,
                             "database": str(store.path),
                             "discover_only": args.discover,
                         }
@@ -2018,6 +2246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     print(json.dumps(output_report, ensure_ascii=False), flush=True)
             finally:
                 store.close()
+                _save_drive_index(args, paths_module)
 
             tot_discovered = sum(r.get("discovered", 0) for r in all_reports)
             tot_archived = sum(r.get("archived", 0) for r in all_reports)
@@ -2026,6 +2255,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             detail = f"discovered: {tot_discovered}, archived: {tot_archived}, failed: {tot_failed}, pending: {tot_pending}"
             if site_failures:
                 detail = f"{detail}; site failures: {', '.join(site_failures)}"
+            stats = getattr(paths_module, "stats", None)
+            if callable(stats):
+                drive = stats()
+                detail = f"{detail}; drive uploads: {drive['drive_uploads']}, updates: {drive['drive_updates']}"
+            _LAST_RUN_STATE["detail"] = detail
             write_heartbeat(
                 job_name,
                 ok=not overall_failed,
@@ -2036,6 +2270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     except LockTimeoutError as exc:
         print("skipped: another archive run in progress", flush=True)
+        _LAST_RUN_STATE.update(skipped=True, detail="skipped: another archive run in progress")
         write_heartbeat(
             job_name,
             ok=False,
@@ -2046,6 +2281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:
         LOGGER.error("Unhandled fatal exception in %s: %s", job_name, exc, exc_info=True)
         crash_detail = f"crash: {type(exc).__name__}"
+        _LAST_RUN_STATE["detail"] = crash_detail
         write_heartbeat(
             job_name,
             ok=False,

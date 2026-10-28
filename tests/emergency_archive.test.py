@@ -265,13 +265,17 @@ class EmergencyArchiveTests(unittest.TestCase):
                 updated = ARCHIVE.ArchiveStore(checkpoint)
                 manifest = updated.manifest_for_site("churchofgod.wiki")
                 self.assertEqual(len(manifest), 1)
-                self.assertEqual(manifest[0]["md_path"], str(refreshed_markdown))
-                self.assertEqual(manifest[0]["docx_path"], str(refreshed_docx))
+                # Paths are stored relative to the writer's output root.
+                self.assertEqual(manifest[0]["md_path"], refreshed_markdown.relative_to(root).as_posix())
+                self.assertEqual(manifest[0]["docx_path"], refreshed_docx.relative_to(root).as_posix())
                 item = updated.conn.execute(
                     "SELECT md_path, docx_path FROM items WHERE site=? AND url=?",
                     ("churchofgod.wiki", source_url),
                 ).fetchone()
-                self.assertEqual(tuple(item), (str(refreshed_markdown), str(refreshed_docx)))
+                self.assertEqual(
+                    tuple(item),
+                    (refreshed_markdown.relative_to(root).as_posix(), refreshed_docx.relative_to(root).as_posix()),
+                )
                 updated.close()
                 from docx import Document
 
@@ -343,13 +347,17 @@ class EmergencyArchiveTests(unittest.TestCase):
                 updated = ARCHIVE.ArchiveStore(checkpoint)
                 manifest = updated.manifest_for_site("watv.org/truth")
                 self.assertEqual(len(manifest), 1)
-                self.assertEqual(manifest[0]["md_path"], str(refreshed_markdown))
-                self.assertEqual(manifest[0]["docx_path"], str(refreshed_docx))
+                # Paths are stored relative to the writer's output root.
+                self.assertEqual(manifest[0]["md_path"], refreshed_markdown.relative_to(root).as_posix())
+                self.assertEqual(manifest[0]["docx_path"], refreshed_docx.relative_to(root).as_posix())
                 item = updated.conn.execute(
                     "SELECT md_path, docx_path FROM items WHERE site=? AND url=?",
                     ("watv.org/truth", source_url),
                 ).fetchone()
-                self.assertEqual(tuple(item), (str(refreshed_markdown), str(refreshed_docx)))
+                self.assertEqual(
+                    tuple(item),
+                    (refreshed_markdown.relative_to(root).as_posix(), refreshed_docx.relative_to(root).as_posix()),
+                )
                 updated.close()
             finally:
                 if old_root is None:

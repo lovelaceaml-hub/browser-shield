@@ -23,10 +23,16 @@ export function resolveRedirect(currentUrl: string, rules: RedirectRule[]): stri
   for (const rule of rules || []) {
     if (!rule.enabled) continue;
     const pattern = (rule.pattern || "").trim().toLowerCase();
-    const target = (rule.target || "").trim().toLowerCase();
+    let target: string;
+    try {
+      target = new URL(`https://${(rule.target || "").trim()}`).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
     if (!pattern || !target) continue;
     if (host === target || host.endsWith(`.${target}`)) continue;
-    if (!matchesDomainPattern(host, pattern)) continue;
+    // Plain patterns cover subdomains too (m.reddit.com), as before.
+    if (!matchesDomainPattern(host, pattern) && !host.endsWith(`.${pattern}`)) continue;
     const next = new URL(url.toString());
     next.hostname = target;
     const redirected = next.toString();

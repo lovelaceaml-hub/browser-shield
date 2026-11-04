@@ -305,9 +305,9 @@ def public_captions_available(page: SermonPage) -> bool | None:
         # exist: doing so would incorrectly trigger the Whisper fallback.
         return None
     except RuntimeError as error:
-        # Only the fetcher's explicit "No public captions" answer means
-        # captionless. Anything else (network failure, parser error) leaves the
-        # entry unverified so it is paused, never sent to Whisper.
+        # Only the fetcher's "No public captions" answer means captionless.
+        # Other errors leave the entry unverified so it is paused. Network
+        # failures are reported by the fetcher as blocked (paused) as well.
         if str(error).startswith("No public captions"):
             return False
         return None

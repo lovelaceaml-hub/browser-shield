@@ -10,6 +10,11 @@ describe("resolveRedirect", () => {
     expect(resolveRedirect("https://www.reddit.com/r/test?x=1", [rule])).toBe("https://old.reddit.com/r/test?x=1");
   });
 
+  it("covers subdomains of a plain pattern and tolerates a trailing slash in the target", () => {
+    expect(resolveRedirect("https://m.reddit.com/r/test", [rule])).toBe("https://old.reddit.com/r/test");
+    expect(resolveRedirect("https://reddit.com/", [{ ...rule, target: "old.reddit.com/" }])).toBe("https://old.reddit.com/");
+  });
+
   it("does not loop once already on the target", () => {
     expect(resolveRedirect("https://old.reddit.com/r/test", [rule])).toBeNull();
   });

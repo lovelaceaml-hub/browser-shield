@@ -21,19 +21,20 @@ export async function bootstrapEngine(): Promise<void> {
   const storage = await loadSettings();
   const policy = resolveEffectivePolicy(currentHost, storage);
 
-  // Evaluate global redirects first
-  if (storage.redirectRules && storage.redirectRules.length > 0) {
-    enableRedirectEngine(storage.redirectRules);
-  }
-
-  // Boot privacy defenses globally
-  enablePrivacySuite();
-
-  // If extension is disabled for this domain, exit early
+  // If extension is disabled for this domain, exit early (before redirects
+  // and privacy patches, so "off" really means off for this site)
   if (!policy.extensionEnabled) {
     console.log(`[Browser Shield] Disabled on ${policy.domain}`);
     return;
   }
+
+  // Redirect rules and exit-link unwrapping honor the Redirects setting
+  if (policy.settings.enableRedirects) {
+    enableRedirectEngine(storage.redirectRules || []);
+  }
+
+  // Privacy defenses
+  enablePrivacySuite();
 
   // Boot site-specific adapters
   if (currentHost.includes("youtube.com")) enableYouTubeAdapter();

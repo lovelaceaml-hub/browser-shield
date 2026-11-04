@@ -322,6 +322,13 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                 if not url:
                     self._send_error("Missing required parameter: url")
                     return
+                # Same public HTTP(S)-only rule as /crawl. The test pipeline
+                # (MOCK_WHISPER=1) keeps its placeholder "mock" URLs.
+                if os.environ.get("MOCK_WHISPER") != "1":
+                    url_is_safe, url_error = is_safe_remote_url(url)
+                    if not url_is_safe:
+                        self._send_error(f"Unsafe transcribe URL: {url_error}", status_code=400)
+                        return
 
                 audio_only = body.get("audio_only", True)
                 language = body.get("language", None)

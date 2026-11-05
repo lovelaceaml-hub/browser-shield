@@ -2,6 +2,10 @@
 
 ## Current state
 
+2026-11-04: Repo review and fixes on branch `review/2026-11-03` (see [the review](reviews/2026-11-03-review.md)). Fixed: the reddit.com to old.reddit.com redirect loop; switching a site off (or Redirects off) now really stops redirects and privacy patches there; presets keep global settings they do not list; the options page no longer treats monitor titles as HTML; a network error during the YouTube caption check now pauses the sermon instead of starting a Whisper download; the helper's `/transcribe` only accepts public web addresses; type checking passes (`npm run typecheck`). Open: two helper-daemon tests (hostile Origin check and `/capture`) fail in cloud containers without outside DNS, on main as well; the two 2026-10-11 daemon stress failures are still open.
+
+Cloud archive: built (PR #2, 2026-10-05) but not live. The daily schedule in `archive-watv.yml` stays skipped until Anthony sets the repo variable `ARCHIVE_CLOUD_ENABLED`; see [CLOUD-ARCHIVE.md](CLOUD-ARCHIVE.md) for the secrets, probe and seed steps. `refresh-docx.yml` is manual only. Neither workflow runs tests.
+
 2026-10-11: Moved the video **Toggle Native Controls** button from the top-right to the top-left (8 px inset). Reload Browser Shield in Chrome and refresh video pages to use the rebuilt bundle. Verification: extension build passed; isolated Chrome checks at 1280 px and 390 px confirmed top-left placement, controls on/off, keyboard activation, and accessible top-right close button. The full extension suite passed 71 of 73 tests; two helper-daemon concurrency stress checks also failed on a serial rerun and are outside this CSS placement change.
 
 The rebuild remains on the approved [plan](PLAN-1-browser-shield-rebuild.md). Section 2 has not
@@ -52,10 +56,13 @@ deferred to the planned browser-tab workflow.
 
 ## Verification
 
-Run the standalone tests with:
+Full suites (`npm test`, or all Python test files together) run only with Anthony's explicit approval for that run (AGENTS.md rule, 2026-10-17). Otherwise run focused checks tied to the change, from the project folder:
 
 ```sh
-/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Users/anthony/Projects/browser-shield/tests/emergency_archive.test.py
+npm run build
+npm run typecheck
+npx vitest run tests/engine.test.ts    # one named test file
+python3 tests/emergency_archive.test.py   # Mac: /Library/Frameworks/Python.framework/Versions/3.13/bin/python3
 ```
 
-The existing `npm test` suite remains the extension regression check.
+The Python tests and the helper daemon tests need the packages in `tools/requirements-cloud.txt` and `apps/helper-daemon/requirements.txt`.

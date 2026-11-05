@@ -69,6 +69,30 @@ def test_public_caption_probe_is_caption_first() -> None:
         whisper.fetch_youtube_captions = original
 
 
+def test_public_caption_probe_network_error_is_unverified() -> None:
+    page = SermonPage(
+        "https://watvmedia.org/en/media/test",
+        "Test Sermon",
+        "https://www.youtube.com/watch?v=ABCDEF12345",
+        "ABCDEF12345",
+    )
+
+    def flaky_fetch(video_id, *, languages, allow_ytdlp_fallback):
+        raise OSError("Connection reset by peer")
+
+    def missing_fetch(video_id, *, languages, allow_ytdlp_fallback):
+        raise RuntimeError(f"No public captions for {video_id} (none)")
+
+    original = whisper.fetch_youtube_captions
+    try:
+        whisper.fetch_youtube_captions = flaky_fetch
+        assert whisper.public_captions_available(page) is None
+        whisper.fetch_youtube_captions = missing_fetch
+        assert whisper.public_captions_available(page) is False
+    finally:
+        whisper.fetch_youtube_captions = original
+
+
 def test_public_caption_probe_rate_limit_does_not_trigger_whisper() -> None:
     page = SermonPage(
         "https://watvmedia.org/en/media/test",
@@ -92,5 +116,6 @@ if __name__ == "__main__":
     test_whisper_markdown_identifies_local_provenance()
     test_whisper_paths_are_distinct_from_caption_paths()
     test_public_caption_probe_is_caption_first()
+    test_public_caption_probe_network_error_is_unverified()
     test_public_caption_probe_rate_limit_does_not_trigger_whisper()
-    print("4 tests passed")
+    print("5 tests passed")

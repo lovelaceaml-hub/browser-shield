@@ -524,7 +524,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       const tr = document.createElement("tr");
 
       const titleTd = document.createElement("td");
-      titleTd.innerHTML = `<strong>${mon.title || "Monitored Site"}</strong><br><small style="color: var(--text-muted);">${mon.url}</small>`;
+      // Built with textContent: titles and URLs come from the helper or saved
+      // settings and must never be parsed as HTML on this extension page.
+      const titleStrong = document.createElement("strong");
+      titleStrong.textContent = mon.title || "Monitored Site";
+      const urlSmall = document.createElement("small");
+      urlSmall.style.color = "var(--text-muted)";
+      urlSmall.textContent = mon.url || "";
+      titleTd.append(titleStrong, document.createElement("br"), urlSmall);
 
       const schedTd = document.createElement("td");
       const hours = mon.intervalHours || 24;

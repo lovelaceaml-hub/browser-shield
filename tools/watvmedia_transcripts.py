@@ -489,8 +489,20 @@ def fetch_youtube_captions(
         "requestblocked",
         "ipblocked",
     )
+    # A network failure is not evidence that captions are missing either.
+    network_markers = (
+        "connectionerror",
+        "connection aborted",
+        "connection reset",
+        "max retries exceeded",
+        "timed out",
+        "read timeout",
+        "temporary failure in name resolution",
+        "name or service not known",
+    )
     if not allow_ytdlp_fallback:
-        if any(marker in api_error_text.lower() for marker in blocked_markers):
+        lowered = api_error_text.lower()
+        if any(marker in lowered for marker in blocked_markers + network_markers):
             raise CaptionProbeBlocked(
                 f"YouTube caption probe blocked for {video_id} ({api_error_text})"
             )

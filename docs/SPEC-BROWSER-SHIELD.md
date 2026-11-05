@@ -1,7 +1,9 @@
 # SPEC-BROWSER-SHIELD: Master Specification (V1 through Ultimate Extension Suite)
 
+> **Stale, pre-rebuild. Do not work from this file.** The current plan is [PLAN-1-browser-shield-rebuild.md](PLAN-1-browser-shield-rebuild.md); current status is in [HANDOFF.md](HANDOFF.md).
+
 **Project Name:** `browser-shield`  
-**Repository Path:** `/Users/anthony/Projects/browser-shield`  
+**Repository:** https://github.com/lovelaceaml-hub/browser-shield  
 **Target Platforms:** macOS Safari & macOS Chrome (Shared TypeScript core engine + SwiftUI Mac Host)  
 **Status:** Master Specification Locked  
 

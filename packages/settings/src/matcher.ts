@@ -61,7 +61,7 @@ export function resolveEffectivePolicy(
   if (matchedRule) {
     // If a preset is assigned, merge preset settings
     if (matchedRule.presetId && schema.presets[matchedRule.presetId]) {
-      effectiveSettings = { ...schema.presets[matchedRule.presetId].settings };
+      effectiveSettings = { ...effectiveSettings, ...schema.presets[matchedRule.presetId].settings };
     }
 
     // Merge specific domain overrides if present

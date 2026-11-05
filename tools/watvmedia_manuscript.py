@@ -173,9 +173,12 @@ def normalize_reference(match: re.Match[str]) -> str:
     verse = match.group("verse")
     direct = match.group("direct")
     if direct:
-        return f"{book} {re.sub(r'\s+', '', direct).replace('.', ':')}"
+        compact = re.sub(r"\s+", "", direct).replace(".", ":")
+        return f"{book} {compact}"
     if chapter and verse:
-        return f"{book} {chapter}:{re.sub(r'\s+', '', verse).replace('–', '–')}"
+        # An earlier replace() here swapped a dash for the same dash and did nothing.
+        compact_verse = re.sub(r"\s+", "", verse)
+        return f"{book} {chapter}:{compact_verse}"
     return match.group(0)
 
 

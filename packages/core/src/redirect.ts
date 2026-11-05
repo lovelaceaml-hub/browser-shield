@@ -4,6 +4,42 @@
  */
 
 import { RedirectRule } from "../../settings/src/schema.js";
+import { matchesDomainPattern } from "../../settings/src/matcher.js";
+
+/**
+ * Returns the redirected URL for the first matching rule, or null.
+ * A rule only fires when the host matches its pattern as a whole domain and
+ * the host is not already on the target (prevents reddit.com -> old.reddit.com
+ * from looping to old.old.reddit.com).
+ */
+export function resolveRedirect(currentUrl: string, rules: RedirectRule[]): string | null {
+  let url: URL;
+  try {
+    url = new URL(currentUrl);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  for (const rule of rules || []) {
+    if (!rule.enabled) continue;
+    const pattern = (rule.pattern || "").trim().toLowerCase();
+    let target: string;
+    try {
+      target = new URL(`https://${(rule.target || "").trim()}`).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (!pattern || !target) continue;
+    if (host === target || host.endsWith(`.${target}`)) continue;
+    // Plain patterns cover subdomains too (m.reddit.com), as before.
+    if (!matchesDomainPattern(host, pattern) && !host.endsWith(`.${pattern}`)) continue;
+    const next = new URL(url.toString());
+    next.hostname = target;
+    const redirected = next.toString();
+    if (redirected !== url.toString()) return redirected;
+  }
+  return null;
+}
 
 /**
  * Extracts destination URL from common exit link tracking formats.
@@ -27,21 +63,13 @@ export function unwrapExitUrl(urlString: string): string {
 
 export function enableRedirectEngine(rules: RedirectRule[]): void {
   const currentUrl = window.location.href;
-  const currentHost = window.location.hostname;
 
   // 1. Check domain pattern redirects
-  if (rules && rules.length > 0) {
-    for (const rule of rules) {
-      if (!rule.enabled) continue;
-      if (currentHost.includes(rule.pattern)) {
-        const redirected = currentUrl.replace(rule.pattern, rule.target);
-        if (redirected !== currentUrl) {
-          console.log(`[Browser Shield] Redirecting ${currentUrl} -> ${redirected}`);
-          window.location.replace(redirected);
-          return;
-        }
-      }
-    }
+  const redirected = resolveRedirect(currentUrl, rules);
+  if (redirected) {
+    console.log(`[Browser Shield] Redirecting ${currentUrl} -> ${redirected}`);
+    window.location.replace(redirected);
+    return;
   }
 
   // 2. Intercept and unwrap outbound exit links

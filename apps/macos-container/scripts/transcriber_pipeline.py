@@ -141,7 +141,7 @@ def download_audio_yt_dlp(url: str, tmp_dir: str) -> Dict[str, Any]:
 
 def transcribe_audio(audio_path: str, language: Optional[str] = None) -> List[Dict[str, Any]]:
     """Transcribe audio using mlx-whisper GPU acceleration with whisper fallback."""
-    if audio_path == "mock" or os.environ.get("MOCK_WHISPER") == "1" or "mock" in audio_path:
+    if audio_path == "mock" or os.environ.get("MOCK_WHISPER") == "1":
         return [
             {"start": 0.0, "end": 12.0, "text": "Welcome to the Browser Shield video transcriber pipeline test."},
             {"start": 12.0, "end": 28.0, "text": "Um, you know, we filter Whisper hallucination loops and filler words automatically."},

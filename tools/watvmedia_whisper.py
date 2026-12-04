@@ -304,8 +304,15 @@ def public_captions_available(page: SermonPage) -> bool | None:
         # Never treat an IP/rate-limit response as proof that captions do not
         # exist: doing so would incorrectly trigger the Whisper fallback.
         return None
+    except RuntimeError as error:
+        # Only the fetcher's "No public captions" answer means captionless.
+        # Other errors leave the entry unverified so it is paused. Network
+        # failures are reported by the fetcher as blocked (paused) as well.
+        if str(error).startswith("No public captions"):
+            return False
+        return None
     except Exception:
-        return False
+        return None
 
 
 def write_report(results: list[dict[str, Any]], *, requested: int, model: str, listing_url: str) -> Path:

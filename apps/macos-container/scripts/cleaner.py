@@ -5,7 +5,7 @@ Strips hallucination loops, subtitle artifacts, filler words, and merges into cl
 """
 
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 HALLUCINATION_PATTERNS = [
     r"(?i)\bthank\s+you\s+for\s+watching[\s.!?]*",

@@ -2,6 +2,8 @@
 
 ## Current state
 
+2026-12-09: Cleanup on branch `cleanup/2026-12-09`. The 2026-12-04 `.agents` cleanup had deleted the three M2.2 stress scripts that `tests/empirical_harness_m2_2.test.ts` runs, so `npm test` failed 3 tests on main; they now live in `tests/stress/` with repo-relative imports. The Master Volume Word builder now strips XML-illegal control characters, so a page title with one (for example a vertical tab) no longer makes `/capture` fail with a 500. Unused imports and dead locals removed. Results in a cloud container: `npm test` 78 of 78 when `example.com` resolves (73 of 78 without outside DNS: the 5 daemon `/capture` tests need the public-URL check to resolve the host); all five Python test files pass. The two 2026-10-11 daemon stress failures did not reproduce.
+
 2026-11-04: Repo review and fixes on branch `review/2026-11-03` (see [the review](reviews/2026-11-03-review.md)). Fixed: the reddit.com to old.reddit.com redirect loop; switching a site off (or Redirects off) now really stops redirects and privacy patches there; presets keep global settings they do not list; the options page no longer treats monitor titles as HTML; a network error during the YouTube caption check now pauses the sermon instead of starting a Whisper download; the helper's `/transcribe` only accepts public web addresses; type checking passes (`npm run typecheck`). Open: two helper-daemon tests (hostile Origin check and `/capture`) fail in cloud containers without outside DNS, on main as well; the two 2026-10-11 daemon stress failures are still open.
 
 Cloud archive: built (PR #2, 2026-10-05) but not live. The daily schedule in `archive-watv.yml` stays skipped until Anthony sets the repo variable `ARCHIVE_CLOUD_ENABLED`; see [CLOUD-ARCHIVE.md](CLOUD-ARCHIVE.md) for the secrets, probe and seed steps. `refresh-docx.yml` is manual only. Neither workflow runs tests.
@@ -56,7 +58,7 @@ deferred to the planned browser-tab workflow.
 
 ## Verification
 
-Full suites (`npm test`, or all Python test files together) run only with Anthony's explicit approval for that run (AGENTS.md rule, 2026-10-17). Otherwise run focused checks tied to the change, from the project folder:
+AGENTS.md ("Check your work") lists the checks. The 2026-10-17 full-suite approval rule was retired on 2026-11-25 (commit 9f6f64e): prefer focused checks; Anthony's direct request covers a full suite. From the project folder:
 
 ```sh
 npm run build

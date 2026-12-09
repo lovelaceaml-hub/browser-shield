@@ -48,7 +48,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-import errno
 import fcntl
 import requests
 import urllib.request
@@ -2268,7 +2267,7 @@ def _run_main(args: argparse.Namespace, site_keys: list[str], job_name: str, hea
             )
             return 1 if overall_failed else 0
 
-    except LockTimeoutError as exc:
+    except LockTimeoutError:
         print("skipped: another archive run in progress", flush=True)
         _LAST_RUN_STATE.update(skipped=True, detail="skipped: another archive run in progress")
         write_heartbeat(

@@ -1,6 +1,6 @@
 # Browser Shield Ultimate Suite — E2E Testing Infrastructure & Strategy (`TEST_INFRA.md`)
 
-> **Historical, not the current test plan.** This is the August 2026 design from an earlier agent run. Some of it never existed (an Express daemon, a `browser-shield` CLI, Playwright and Supertest). Follow the full-suite rule in [AGENTS.md](AGENTS.md): full suites such as `npm test` run only with Anthony's explicit approval for that run; otherwise run only the focused checks tied to a change.
+> **Historical, not the current test plan.** This is the August 2026 design from an earlier agent run. Some of it never existed (an Express daemon, a `browser-shield` CLI, Playwright and Supertest). For the current checks, follow "Check your work" in [AGENTS.md](AGENTS.md).
 
 ## 1. Executive Summary & Testing Philosophy
 

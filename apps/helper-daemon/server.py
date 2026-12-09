@@ -9,7 +9,6 @@ import os
 import sys
 import json
 import uuid
-import re
 import urllib.parse
 import urllib.request
 import subprocess

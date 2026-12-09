@@ -10,7 +10,6 @@ import os
 import re
 import json
 import argparse
-from pathlib import Path
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
@@ -18,7 +17,7 @@ import docx
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn, nsdecls
 
@@ -27,6 +26,19 @@ def sanitize_filename(name: str) -> str:
     name = re.sub(r'[\\/*?:"<>|]', "", name)
     name = re.sub(r'\s+', "_", name)
     return name.strip("_") or "master_volume"
+
+# XML 1.0 (and so python-docx) rejects these C0 control characters; one in a
+# page title or field otherwise makes the whole capture fail.
+_XML_SPACE_CONTROLS = re.compile(r"[\x0b\x0c]")
+_XML_ILLEGAL_CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f]")
+
+
+def xml_safe(value: Any) -> Any:
+    """Make a string safe for Word XML; other values pass through unchanged."""
+    if not isinstance(value, str):
+        return value
+    return _XML_ILLEGAL_CONTROLS.sub("", _XML_SPACE_CONTROLS.sub(" ", value))
+
 
 def add_toc_field(paragraph):
     """Insert a native Word Table of Contents field into a paragraph."""
@@ -186,6 +198,12 @@ def build_master_volume_docx(
     subtitle: str = "Compiled Web Articles & Sovereignty Archive"
 ) -> str:
     """Build a complete Master Volume Handbook Word document."""
+    title = xml_safe(title)
+    subtitle = xml_safe(subtitle)
+    articles = [
+        {key: xml_safe(value) for key, value in art.items()} if isinstance(art, dict) else art
+        for art in articles
+    ]
     doc = Document()
     
     # ----------------------------------------------------

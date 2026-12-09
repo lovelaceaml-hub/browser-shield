@@ -3,11 +3,12 @@ import { execSync } from "child_process";
 import path from "path";
 import fs from "fs";
 
-const AGENT_DIR = path.resolve(__dirname, "../.agents/challenger_m2_2");
+// Characterization scripts (moved from the deleted .agents/challenger_m2_2 folder).
+const STRESS_DIR = path.resolve(__dirname, "stress");
 
 describe("Milestone M2.2 Empirical Adversarial Suite — Transcriber, Cleaner & Master Compiler", () => {
   it("executes Whisper cleaner stress test battery and captures empirical failure modes", () => {
-    const scriptPath = path.join(AGENT_DIR, "test_cleaner_stress.py");
+    const scriptPath = path.join(STRESS_DIR, "test_cleaner_stress.py");
     expect(fs.existsSync(scriptPath)).toBe(true);
 
     let output = "";
@@ -25,7 +26,7 @@ describe("Milestone M2.2 Empirical Adversarial Suite — Transcriber, Cleaner & 
   });
 
   it("executes Master Volume Handbook compiler stress test battery and captures empirical failure modes", () => {
-    const scriptPath = path.join(AGENT_DIR, "test_compiler_stress.py");
+    const scriptPath = path.join(STRESS_DIR, "test_compiler_stress.py");
     expect(fs.existsSync(scriptPath)).toBe(true);
 
     let output = "";
@@ -38,12 +39,12 @@ describe("Milestone M2.2 Empirical Adversarial Suite — Transcriber, Cleaner & 
     expect(output).toContain("=== RUNNING MASTER VOLUME COMPILER STRESS TESTS ===");
     // Empirical verification of failure modes
     expect(output).toContain("[FAIL] Non-Dict Article Items");
-    expect(output).toContain("[FAIL] Illegal XML Control Characters");
+    expect(output).toContain("[PASS] Illegal XML Control Characters");
     expect(output).toContain("[FAIL] Nested HTML Container Parsing (div/article)");
   });
 
   it("executes Video Transcriber Pipeline stress test battery and captures empirical failure modes", () => {
-    const scriptPath = path.join(AGENT_DIR, "test_transcriber_pipeline_stress.py");
+    const scriptPath = path.join(STRESS_DIR, "test_transcriber_pipeline_stress.py");
     expect(fs.existsSync(scriptPath)).toBe(true);
 
     let output = "";

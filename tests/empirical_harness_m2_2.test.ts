@@ -39,7 +39,7 @@ describe("Milestone M2.2 Empirical Adversarial Suite — Transcriber, Cleaner & 
     expect(output).toContain("=== RUNNING MASTER VOLUME COMPILER STRESS TESTS ===");
     // Empirical verification of failure modes
     expect(output).toContain("[FAIL] Non-Dict Article Items");
-    expect(output).toContain("[FAIL] Illegal XML Control Characters");
+    expect(output).toContain("[PASS] Illegal XML Control Characters");
     expect(output).toContain("[FAIL] Nested HTML Container Parsing (div/article)");
   });
 

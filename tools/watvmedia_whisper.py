@@ -29,7 +29,6 @@ if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 
 from watvmedia_transcripts import (  # noqa: E402
-    DEFAULT_TIMEOUT,
     LIST_URL,
     USER_AGENT,
     CaptionResult,

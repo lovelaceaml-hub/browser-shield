@@ -15,7 +15,7 @@ from typing import Dict, Any, List, Optional
 
 import docx
 import requests
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 
@@ -305,7 +305,7 @@ def generate_clean_md(metadata: Dict[str, Any], clean_paragraphs: List[str], out
         f"# {metadata.get('title', 'Clean Video Transcript')}",
         "",
         f"**Source:** [{metadata.get('uploader', 'Source')}]({metadata.get('url', '')})  ",
-        f"**Edition:** Clean Reading (Hallucinations & Fillers Filtered)  ",
+        "**Edition:** Clean Reading (Hallucinations & Fillers Filtered)  ",
         "",
         "---",
         ""

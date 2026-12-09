@@ -627,7 +627,7 @@ def _set_run_font(run: Any, *, size: int, bold: bool = False, italic: bool = Fal
 
 def render_timestamped_docx(page: SermonPage, result: CaptionResult, saved_at: str, output: Path) -> None:
     from docx import Document
-    from docx.shared import Pt, RGBColor
+    from docx.shared import RGBColor
 
     document = Document()
     title = document.add_paragraph()

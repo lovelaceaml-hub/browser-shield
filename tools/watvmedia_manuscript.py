@@ -605,7 +605,6 @@ def format_scripture_blocks(markdown: str) -> str:
             text = stripped_inline
             if not text:
                 continue
-        refs = references_in(text)
         mentions = compact_reference_mentions(reference_mentions_in(text))
         if reference and has_lead_in:
             stripped = LEAD_IN_RE.sub("", text)
@@ -1002,9 +1001,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     for source_path in files:
         source = parse_source(source_path)
         md_name, docx_name = output_names(source)
-        destination_dir = paths.site_directory(DEFAULT_DRIVE_SITE)
-        md_destination = destination_dir / paths.sanitize_filename(md_name)
-        docx_destination = destination_dir / paths.sanitize_filename(docx_name)
         if args.resume and manuscript_output_matches(source, (md_name, docx_name)):
             results.append({"ok": True, "skipped": True, "title": source.title})
             write_manuscript_report(args, files, results)

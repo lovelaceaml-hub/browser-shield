@@ -135,6 +135,17 @@ describe("Mac Helper Daemon HTTP Server & Security", () => {
     expect(permitted.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:8765");
   });
 
+  it("refuses other Chrome extensions and allows only Browser Shield's own id", async () => {
+    const foreign = await fetch(`${DAEMON_URL}/documents`, {
+      headers: { Origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" },
+    });
+    expect(foreign.status).toBe(403);
+    const own = await fetch(`${DAEMON_URL}/status`, {
+      headers: { Origin: "chrome-extension://aceicgphcbcbnmjlbdfcafcnjfpkiojl" },
+    });
+    expect(own.status).toBe(200);
+  });
+
   it("Restricts GET /open to authorized directories and rejects /etc/passwd with 403 Forbidden", async () => {
     await new Promise<void>((resolve, reject) => {
       const req = http.request({

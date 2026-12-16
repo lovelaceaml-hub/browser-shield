@@ -18,7 +18,7 @@ import argparse
 import ipaddress
 import socket
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from html.parser import HTMLParser
 import requests
@@ -55,6 +55,37 @@ def is_valid_host(host_header: str) -> bool:
 MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 15
 ALLOWED_DASHBOARD_ORIGIN = "http://127.0.0.1:8765"
+# Only Browser Shield's own extension may call the helper. Chrome derives an
+# unpacked extension's id from its folder path; set BROWSER_SHIELD_EXTENSION_IDS
+# (comma separated, from chrome://extensions) if the folder ever moves.
+DEFAULT_EXTENSION_IDS = "aceicgphcbcbnmjlbdfcafcnjfpkiojl"  # ~/Projects/browser-shield/dist/chrome
+ALLOWED_EXTENSION_ORIGINS = {
+    f"chrome-extension://{ext_id.strip()}"
+    for ext_id in os.environ.get("BROWSER_SHIELD_EXTENSION_IDS", DEFAULT_EXTENSION_IDS).split(",")
+    if ext_id.strip()
+}
+MAX_FINISHED_JOBS = 200
+
+
+def _snapshot(record: dict) -> dict:
+    """Copy a job or monitor while holding its lock, so JSON encoding never
+    iterates a dict that a worker thread is changing."""
+    copy = dict(record)
+    for key, value in copy.items():
+        if isinstance(value, list):
+            copy[key] = list(value)
+        elif isinstance(value, dict):
+            copy[key] = dict(value)
+    return copy
+
+
+def _add_job(job_id: str, record: dict) -> None:
+    """Store a new job and forget the oldest finished ones past MAX_FINISHED_JOBS."""
+    with JOBS_LOCK:
+        JOBS[job_id] = record
+        finished = [jid for jid, job in JOBS.items() if job.get("status") in ("completed", "failed")]
+        for old_id in finished[:-MAX_FINISHED_JOBS] if len(finished) > MAX_FINISHED_JOBS else []:
+            JOBS.pop(old_id, None)
 
 
 def sanitize_filename(name: str) -> str:
@@ -150,14 +181,24 @@ def crawl_url_depth(start_url: str, depth: int = 1, max_links: int = 50) -> list
 
     return discovered
 
+class HelperServer(ThreadingHTTPServer):
+    """The standard server lets only 5 connections wait, so a burst was reset."""
+
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
+    # A client that opens a socket and sends nothing must not hold a thread forever.
+    timeout = REQUEST_TIMEOUT_SECONDS
+
     def _origin_is_allowed(self) -> bool:
         origin = self.headers.get("Origin")
         if origin is None:
             return True
         if origin == ALLOWED_DASHBOARD_ORIGIN:
             return True
-        return origin.startswith("chrome-extension://") and len(origin) > len("chrome-extension://")
+        return origin in ALLOWED_EXTENSION_ORIGINS
 
     def _set_cors_headers(self):
         origin = self.headers.get("Origin")
@@ -220,7 +261,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
             if path == "/jobs":
                 type_filter = query.get("type", [None])[0]
                 with JOBS_LOCK:
-                    job_list = list(JOBS.values())
+                    job_list = [_snapshot(j) for j in JOBS.values()]
                 if type_filter and type_filter != "all":
                     job_list = [j for j in job_list if j.get("type") == type_filter]
                 self._send_json({"jobs": job_list})
@@ -230,6 +271,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                 job_id = path[len("/jobs/"):]
                 with JOBS_LOCK:
                     job = JOBS.get(job_id)
+                    job = _snapshot(job) if job else None
                 if not job:
                     self._send_error(f"Job not found: {job_id}", status_code=404)
                     return
@@ -238,7 +280,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
             if path == "/monitors":
                 with MONITORS_LOCK:
-                    m_list = list(MONITORS.values())
+                    m_list = [_snapshot(m) for m in MONITORS.values()]
                 self._send_json({"monitors": m_list})
                 return
 
@@ -345,8 +387,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     "result": None
                 }
 
-                with JOBS_LOCK:
-                    JOBS[job_id] = job_record
+                _add_job(job_id, job_record)
 
                 threading.Thread(
                     target=self._run_transcription_worker,
@@ -390,8 +431,7 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
                     "result": None
                 }
 
-                with JOBS_LOCK:
-                    JOBS[job_id] = job_record
+                _add_job(job_id, job_record)
 
                 threading.Thread(
                     target=self._run_crawl_worker,
@@ -522,8 +562,9 @@ class BrowserShieldDaemonHandler(BaseHTTPRequestHandler):
 
                 with MONITORS_LOCK:
                     MONITORS[m_id] = mon_record
+                    reply = _snapshot(mon_record)
 
-                self._send_json({"ok": True, "monitor": mon_record})
+                self._send_json({"ok": True, "monitor": reply})
                 return
 
             if path == "/monitors/delete":
@@ -645,7 +686,7 @@ def _run_site_monitor_worker():
 
 def run_server(port: int = PORT, host: str = HOST):
     server_address = (host, port)
-    httpd = HTTPServer(server_address, BrowserShieldDaemonHandler)
+    httpd = HelperServer(server_address, BrowserShieldDaemonHandler)
     threading.Thread(target=_run_site_monitor_worker, daemon=True).start()
     print(f"Browser Shield Helper Daemon running on http://{host}:{port}")
     try:
